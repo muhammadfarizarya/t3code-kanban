@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/hero-board-en.png" width="100%" alt="T3 Code Kanban workspace preview (upstream screenshot; refresh pending after pairing)" />
+  <img src="./assets/hero-board-en.jpg" width="100%" alt="T3 Code Kanban Board view with Todo, Running, Needs Review, and Viewed/Archived columns" />
 </p>
 
 > Personal fork of [fingerless-527/t3code-kanban](https://github.com/fingerless-527/t3code-kanban) adding **EN/ID bilingual UI**, **Threebot Pipeline**, **Manageable Columns**, **interactive Gantt view with `dd-MM-yyyy` dates**, **native Scheduled Tasks + Cron converter**, **seamless auto-sync**, **Files/Terminal/Git panes**, and **native T3 Code visual alignment**.
@@ -48,6 +48,10 @@ Need zero distractions? Click **Focus** on **Board** to collapse down to a spaci
 ## Key Features
 
 ### Threebot Integration & Manageable Pipeline
+
+<p align="center">
+  <img src="./assets/hero-pipeline-en.jpg" width="100%" alt="T3 Code Kanban Pipeline view with Plan, Execute, Done columns and searchable Threebot bot picker" />
+</p>
 - **Native Bot discovery** via T3 Code's `projectEnvironment.readFile` (`.bot/bot.json`, `AGENTS.md` before `<!-- bot:managed:start -->`, `memory/MEMORY.md`, and `.bot/skills/*/SKILL.md`) — no separate auth bypass or direct gateway calls required.
 - **Per-column Bot, Model & Prompt**: pick a Threebot Bot (searchable Select2-style picker) and/or model per column, set interaction mode (`plan` uses a structured read-only `/plan` directive across models), and edit or replace each stage's default prompt in a spacious modal.
 - **Manage Columns modal**: show/hide columns, reorder with `↑`/`↓`, add custom stages or presets (`UI Test`, `QA`, `Security`, `Docs`), attach Threebot skills or custom checklists, and toggle `Auto-advance`.
@@ -65,6 +69,10 @@ Need zero distractions? Click **Focus** on **Board** to collapse down to a spaci
 - Optional **`Scheduled`** column in Board & Pipeline (**minimized by default**; expand via the **`Scheduled`** button in the filter bar) and a default-collapsed read-only **`Scheduled`** group in Gantt.
 
 ### Gantt & `dd-MM-yyyy` Date Range Picker
+
+<p align="center">
+  <img src="./assets/hero-gantt-en.jpg" width="100%" alt="T3 Code Kanban Gantt view with dd-MM-yyyy date bars, milestone diamond, Today marker, and Unscheduled tray" />
+</p>
 - Optional **`Start date` / `Due date`** picker in New Task, inline Todo edit, Edit Todo modal, Preview Drawer header, and Gantt rows/tray.
 - Always displays **`dd-MM-yyyy`** (day-month-year) with typed input (`dd-mm-yyyy`, `dd/mm/yyyy`, or `yyyy-mm-dd`), quick chips (`Today`, `Tomorrow`, `+3d`, `+1w`, `Clear`), and automatic healing of legacy 2-digit `00xx` years (e.g., `0026-12-27` → `2026-12-27`).
 - Compact `dueDate` badge appears on Board, Pipeline, and Todo cards **only when set** (highlighted in error style when overdue).
@@ -88,7 +96,7 @@ Need zero distractions? Click **Focus** on **Board** to collapse down to a spaci
 - Bilingual **English (`EN`)** and **Bahasa Indonesia (`ID`)** toggle in the top bar.
 
 <p align="center">
-  <img src="./assets/hero-modal-en.png" width="100%" alt="T3 Code Kanban preview modal (upstream screenshot; refresh pending after pairing)" />
+  <img src="./assets/hero-modal-en.jpg" width="100%" alt="T3 Code Kanban Preview Modal with Files, Terminal, Git, Archive controls, and Git Diff split pane" />
 </p>
 
 ---

@@ -6,7 +6,12 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { projectContentSearch, projectEnvironment } from "../../state/projects";
+import { Button } from "../ui/button";
+import { DIALOG_BACKDROP_CLASS, DIALOG_SURFACE_CLASS } from "../ui/dialog-styles";
+import { Kbd } from "../ui/kbd";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { type KanbanLang, tk } from "./kanbanI18n";
+import { KANBAN_FOCUS_RING_CLASS, KANBAN_TOGGLE_SM_CLASS } from "./kanbanUiClasses";
 
 export type ProjectSearchMode = "files" | "contents";
 
@@ -175,7 +180,7 @@ export function KanbanProjectSearchOverlay({
         e.stopPropagation();
         onClose();
       }}
-      className="absolute inset-0 z-[70] flex items-start justify-center bg-background/45 p-6 pt-16 backdrop-blur-[2px]"
+      className={cn(DIALOG_BACKDROP_CLASS, "absolute inset-0 z-[70] flex items-start justify-center p-6 pt-16")}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -201,56 +206,43 @@ export function KanbanProjectSearchOverlay({
             }
           }
         }}
-        className="flex max-h-[68%] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-2xl ring-1 ring-border/30"
+        className={cn(DIALOG_SURFACE_CLASS, "flex max-h-[68%] w-full max-w-xl flex-col overflow-hidden")}
       >
         {/* Mode tabs + close */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/55 bg-muted/25 px-3 py-2">
-          <div className="inline-flex items-center rounded-lg bg-background/80 p-0.5 text-2xs">
-            <button
-              type="button"
-              onClick={() => onChangeMode("files")}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors",
-                mode === "files"
-                  ? "bg-card text-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+          <ToggleGroup
+            aria-label={tk(lang, "Mode pencarian proyek", "Project search mode")}
+            variant="segmented"
+            size="segmented"
+            value={[mode]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next === "files" || next === "contents") onChangeMode(next);
+            }}
+          >
+            <Toggle value="files" className={cn(KANBAN_TOGGLE_SM_CLASS, "h-6 gap-1.5")}>
               <FileIcon aria-hidden="true" className="size-3" />
               <span>{tk(lang, "File", "Files")}</span>
-              <kbd className="ml-0.5 rounded bg-muted px-1 font-mono text-[9px] text-muted-foreground">
-                {"⌘/Ctrl+P"}
-              </kbd>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeMode("contents")}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors",
-                mode === "contents"
-                  ? "bg-card text-foreground shadow-2xs"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
+              <Kbd className="h-4 min-w-4 text-[9px]">⌘P</Kbd>
+            </Toggle>
+            <Toggle value="contents" className={cn(KANBAN_TOGGLE_SM_CLASS, "h-6 gap-1.5")}>
               <FileSearchIcon aria-hidden="true" className="size-3" />
               <span>{tk(lang, "Isi File", "In Files")}</span>
-              <kbd className="ml-0.5 rounded bg-muted px-1 font-mono text-[9px] text-muted-foreground">
-                {"⇧⌘/Ctrl+F"}
-              </kbd>
-            </button>
-          </div>
-          <button
-            type="button"
+              <Kbd className="h-4 min-w-4 text-[9px]">⇧⌘F</Kbd>
+            </Toggle>
+          </ToggleGroup>
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
             onClick={onClose}
             aria-label={tk(lang, "Tutup pencarian", "Close search")}
-            className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <XIcon aria-hidden="true" className="size-3.5" />
-          </button>
+          </Button>
         </div>
 
         {/* Input */}
-        <div className="flex shrink-0 items-center gap-2 border-b border-border/55 px-3.5 py-2.5">
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-3.5 py-2.5">
           {loading ? (
             <Loader2Icon aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
           ) : (
@@ -259,6 +251,11 @@ export function KanbanProjectSearchOverlay({
           <input
             ref={inputRef}
             type="text"
+            aria-label={
+              mode === "files"
+                ? tk(lang, "Cari nama atau path file", "Search file name or path")
+                : tk(lang, "Cari teks dalam file", "Search text in files")
+            }
             value={query}
             onChange={(e) => setQuery(e.currentTarget.value)}
             spellCheck={false}
@@ -268,32 +265,36 @@ export function KanbanProjectSearchOverlay({
                 ? tk(lang, "Ketik nama atau path file…", "Type a file name or path…")
                 : tk(lang, "Ketik teks yang ingin dicari…", "Type text to search in project files…")
             }
-            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-placeholder"
           />
           {mode === "contents" ? (
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
+                aria-pressed={caseSensitive}
                 onClick={() => setCaseSensitive((v) => !v)}
                 aria-label={tk(lang, "Sensitif huruf besar/kecil", "Case sensitive")}
                 className={cn(
-                  "rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors",
+                  "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors",
+                  KANBAN_FOCUS_RING_CLASS,
                   caseSensitive
-                    ? "border-primary/45 bg-primary/12 text-primary"
-                    : "border-border/60 text-muted-foreground hover:text-foreground",
+                    ? "border-ring bg-accent text-foreground"
+                    : "border-input text-muted-foreground hover:text-foreground",
                 )}
               >
                 {"Aa"}
               </button>
               <button
                 type="button"
+                aria-pressed={useRegex}
                 onClick={() => setUseRegex((v) => !v)}
                 aria-label={tk(lang, "Gunakan Regex", "Use regular expression")}
                 className={cn(
-                  "rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors",
+                  "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors",
+                  KANBAN_FOCUS_RING_CLASS,
                   useRegex
-                    ? "border-primary/45 bg-primary/12 text-primary"
-                    : "border-border/60 text-muted-foreground hover:text-foreground",
+                    ? "border-ring bg-accent text-foreground"
+                    : "border-input text-muted-foreground hover:text-foreground",
                 )}
               >
                 {".*"}
@@ -303,9 +304,9 @@ export function KanbanProjectSearchOverlay({
         </div>
 
         {/* Results */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
           {errorText ? (
-            <div className="px-3 py-4 text-center text-xs text-destructive">{errorText}</div>
+            <div className="px-3 py-4 text-center text-xs text-destructive-foreground">{errorText}</div>
           ) : results.length === 0 ? (
             <div className="px-3 py-6 text-center text-xs text-muted-foreground">
               {mode === "contents" && query.length === 0
@@ -325,8 +326,9 @@ export function KanbanProjectSearchOverlay({
                   onClick={() => activateRow(row)}
                   disabled={row.kind === "directory"}
                   className={cn(
-                    "flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-2xs outline-none transition-colors",
-                    active ? "bg-primary/12 text-foreground" : "text-foreground/85 hover:bg-muted/60",
+                    "flex w-full items-start gap-2 rounded-md px-2.5 py-1.5 text-left text-2xs transition-colors",
+                    KANBAN_FOCUS_RING_CLASS,
+                    active ? "bg-accent text-foreground" : "text-foreground/85 hover:bg-accent/55",
                     row.kind === "directory" && "cursor-default opacity-70",
                   )}
                 >
@@ -339,7 +341,7 @@ export function KanbanProjectSearchOverlay({
                     <span className="flex items-center gap-1.5">
                       <span className="truncate font-mono font-medium">{row.path}</span>
                       {row.lineNumber !== undefined ? (
-                        <span className="shrink-0 rounded bg-muted px-1 py-0 font-mono text-[10px] text-muted-foreground">
+                        <span className="shrink-0 rounded-sm bg-muted px-1 py-0 font-mono text-[10px] tabular-nums text-muted-foreground">
                           {`:${row.lineNumber}`}
                         </span>
                       ) : null}

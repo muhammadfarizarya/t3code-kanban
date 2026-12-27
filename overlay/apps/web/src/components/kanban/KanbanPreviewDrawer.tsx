@@ -33,6 +33,7 @@ import type {
 import * as Option from "effect/Option";
 import {
   AlertTriangleIcon,
+  ArchiveIcon,
   ArrowRightIcon,
   ArrowUpIcon,
   ArrowUpRightIcon,
@@ -43,9 +44,11 @@ import {
   EyeIcon,
   FileDiffIcon,
   FolderTreeIcon,
+  GitBranchIcon,
   ListChecksIcon,
   Loader2Icon,
   PencilIcon,
+  TerminalSquareIcon,
   WorkflowIcon,
   ZapIcon,
   PinIcon,
@@ -64,7 +67,11 @@ import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEnt
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn, newMessageId } from "~/lib/utils";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import {
   deriveActiveWorkStartedAt,
   derivePendingApprovals,
@@ -74,7 +81,7 @@ import {
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
-import { useThreadHistory } from "../../state/entities";
+import { useThreadHistory, useThreadWorkspace } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
@@ -94,7 +101,17 @@ import { ScrollToEndButton } from "../chat/TimelineOverlays";
 import type { TurnItemSource } from "../chat/timelineRowContext";
 import { useTimelineFollow } from "../chat/useTimelineFollow";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import GitActionsControl from "../GitActionsControl";
+import {
+  PersistentThreadTerminalPanel,
+  RightPanelTerminalReconciler,
+} from "../PersistentThreadTerminals";
+import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { DIALOG_BACKDROP_CLASS, DIALOG_SURFACE_CLASS } from "../ui/dialog-styles";
 import { toastManager } from "../ui/toast";
 import {
   KanbanAttachButton,
@@ -411,6 +428,12 @@ export function KanbanPreviewDrawer({
   const activeRightSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, threadRef),
   );
+  const activeTerminalSurface = useRightPanelStore((state) => {
+    const active = selectActiveRightPanelSurface(state.byThreadKey, threadRef);
+    if (active && active.kind === "terminal") return active;
+    const panel = selectThreadRightPanelState(state.byThreadKey, threadRef);
+    return panel.surfaces.find((s) => s.kind === "terminal") ?? null;
+  });
   const rightPanelRevision = useRightPanelStore(
     (state) => state.userActionRevisionByThreadKey[item.key] ?? 0,
   );
@@ -419,13 +442,85 @@ export function KanbanPreviewDrawer({
   );
   const [showDiffSplitPane, setShowDiffSplitPane] = useState(false);
   const [showFilesSplitPane, setShowFilesSplitPane] = useState(false);
+  const [showTerminalSplitPane, setShowTerminalSplitPane] = useState(false);
+  const terminalActions = useThreadTerminalActions(threadRef);
+  const threadWorkspace = useThreadWorkspace(threadRef);
+  const gitCwd = threadWorkspace?.worktreePath ?? item.workspaceRoot;
   const [projectSearchMode, setProjectSearchMode] = useState<ProjectSearchMode | null>(null);
   const [splitWidthPct, setSplitWidthPct] = useState<number>(loadSplitWidthPct);
   const splitBodyRef = useRef<HTMLDivElement | null>(null);
   const activeFileSurface =
     activeRightSurface && activeRightSurface.kind === "file" ? activeRightSurface : null;
   const showFileSplitPane = activeFileSurface !== null && rightPanelRevision > dismissedPanelRev;
-  const showAnySplitPane = showFileSplitPane || showDiffSplitPane || showFilesSplitPane;
+  const showAnySplitPane =
+    showFileSplitPane || showDiffSplitPane || showFilesSplitPane || showTerminalSplitPane;
+
+  const ensurePanelTerminalOpen = () => {
+    if (activeTerminalSurface) return;
+    if (!terminalActions.canWrite()) {
+      toastManager.add({
+        type: "error",
+        title: tk(
+          lang,
+          "Tidak memiliki izin membuka terminal di host ini.",
+          "Missing permission to open a terminal on this host.",
+        ),
+      });
+      return;
+    }
+    const launched = terminalActions.launchTerminal({
+      place: (terminalId) => {
+        useRightPanelStore.getState().openTerminal(threadRef, terminalId);
+        // Prevent opening a terminal from also popping the file preview branch.
+        setDismissedPanelRev(
+          useRightPanelStore.getState().userActionRevisionByThreadKey[item.key] ?? 0,
+        );
+      },
+    });
+    if (!launched) {
+      toastManager.add({
+        type: "error",
+        title: tk(
+          lang,
+          "Gagal membuka terminal untuk proyek ini.",
+          "Failed to open a terminal for this project.",
+        ),
+      });
+    }
+  };
+
+  const handleLaunchNewPanelTerminal = () => {
+    if (!terminalActions.canWrite()) return;
+    terminalActions.launchTerminal({
+      place: (terminalId) => {
+        useRightPanelStore.getState().openTerminal(threadRef, terminalId);
+        setDismissedPanelRev(
+          useRightPanelStore.getState().userActionRevisionByThreadKey[item.key] ?? 0,
+        );
+      },
+    });
+  };
+
+  const handleSplitPanelTerminal = (direction: "horizontal" | "vertical") => {
+    if (!activeTerminalSurface || !terminalActions.canWrite()) return;
+    terminalActions.launchTerminal({
+      place: (terminalId) => {
+        useRightPanelStore
+          .getState()
+          .splitTerminal(threadRef, activeTerminalSurface.id, terminalId, direction);
+        setDismissedPanelRev(
+          useRightPanelStore.getState().userActionRevisionByThreadKey[item.key] ?? 0,
+        );
+      },
+    });
+  };
+
+  const handleClosePanelTerminal = (terminalId: string) => {
+    if (activeTerminalSurface) {
+      useRightPanelStore.getState().closeTerminal(threadRef, activeTerminalSurface.id, terminalId);
+    }
+    terminalActions.closeTerminalSession(terminalId, threadRef);
+  };
 
   const [replyText, setReplyTextState] = useState(
     () => useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "",
@@ -501,6 +596,8 @@ export function KanbanPreviewDrawer({
       if (event.key === "Escape") {
         if (showFileSplitPane) {
           setDismissedPanelRev(rightPanelRevision);
+        } else if (showTerminalSplitPane) {
+          setShowTerminalSplitPane(false);
         } else if (showDiffSplitPane) {
           setShowDiffSplitPane(false);
         } else if (showFilesSplitPane) {
@@ -538,6 +635,7 @@ export function KanbanPreviewDrawer({
     isEditingTitle,
     projectSearchMode,
     showFileSplitPane,
+    showTerminalSplitPane,
     showDiffSplitPane,
     showFilesSplitPane,
     rightPanelRevision,
@@ -1070,22 +1168,25 @@ export function KanbanPreviewDrawer({
       aria-modal="true"
       aria-label={item.thread.title || tk(lang, "Pratinjau thread", "Thread preview")}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-3 backdrop-blur-md sm:p-6"
+      className={cn(DIALOG_BACKDROP_CLASS, "flex items-center justify-center p-3 sm:p-6")}
     >
       <ThreadVisitWatermark threadRef={threadRef} />
+      <RightPanelTerminalReconciler threadRef={threadRef} />
       <div
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          "flex h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border border-border/65 bg-card shadow-2xl ring-1 ring-border/25 transition-[max-width] duration-200",
+          DIALOG_SURFACE_CLASS,
+          "flex h-[90dvh] w-full flex-col overflow-hidden transition-[max-width] duration-200",
           showAnySplitPane ? "max-w-[94vw]" : "max-w-5xl",
         )}
       >
         {/* Minimal Single-Row Header */}
-        <div className="flex shrink-0 flex-col gap-2 border-b border-border/50 bg-card/95 px-5 py-3">
+        <div className="flex shrink-0 flex-col gap-2 border-b border-border px-5 py-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <span
-                className={cn("size-2 shrink-0 rounded-full", item.isWorking && "animate-pulse")}
+                aria-hidden="true"
+                className={cn("size-2 shrink-0 rounded-full", item.isWorking && "animate-status-pulse")}
                 style={{ backgroundColor: item.projectColor }}
               />
               {isEditingTitle ? (
@@ -1146,7 +1247,10 @@ export function KanbanPreviewDrawer({
                   <Button
                     size="xs"
                     variant={
-                      showDiffSplitPane && !showFileSplitPane && !showFilesSplitPane
+                      showDiffSplitPane &&
+                      !showFileSplitPane &&
+                      !showFilesSplitPane &&
+                      !showTerminalSplitPane
                         ? "secondary"
                         : "ghost"
                     }
@@ -1154,25 +1258,112 @@ export function KanbanPreviewDrawer({
                     onClick={() => {
                       if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
                       setShowFilesSplitPane(false);
+                      setShowTerminalSplitPane(false);
                       setShowDiffSplitPane((v) => !v);
                     }}
                   >
                     <FileDiffIcon className="size-3.5" />
                     {latestCheckpointFileCount > 0 ? `Diff (${latestCheckpointFileCount})` : "Diff"}
                   </Button>
-                  <Button
-                    size="xs"
-                    variant={showFilesSplitPane && !showFileSplitPane ? "secondary" : "ghost"}
-                    aria-label={tk(lang, "Tampilkan/sembunyikan Files", "Toggle Files browser pane")}
-                    onClick={() => {
-                      if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
-                      setShowDiffSplitPane(false);
-                      setShowFilesSplitPane((v) => !v);
-                    }}
-                  >
-                    <FolderTreeIcon className="size-3.5" />
-                    {tk(lang, "Files", "Files")}
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger
+                      delay={200}
+                      closeDelay={80}
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant={
+                            showFilesSplitPane && !showFileSplitPane && !showTerminalSplitPane
+                              ? "secondary"
+                              : "ghost"
+                          }
+                          aria-label={tk(
+                            lang,
+                            "Tampilkan/sembunyikan Files",
+                            "Toggle Files browser pane",
+                          )}
+                          onClick={() => {
+                            if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                            setShowDiffSplitPane(false);
+                            setShowTerminalSplitPane(false);
+                            setShowFilesSplitPane((v) => !v);
+                          }}
+                        />
+                      }
+                    >
+                      <FolderTreeIcon aria-hidden="true" className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom">{tk(lang, "Files", "Files")}</TooltipPopup>
+                  </Tooltip>
+                  <Tooltip>
+                    <TooltipTrigger
+                      delay={200}
+                      closeDelay={80}
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant={showTerminalSplitPane && !showFileSplitPane ? "secondary" : "ghost"}
+                          aria-label={tk(
+                            lang,
+                            "Tampilkan/sembunyikan Terminal",
+                            "Toggle Terminal pane",
+                          )}
+                          onClick={() => {
+                            if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                            setShowDiffSplitPane(false);
+                            setShowFilesSplitPane(false);
+                            const next = !showTerminalSplitPane;
+                            setShowTerminalSplitPane(next);
+                            if (next) ensurePanelTerminalOpen();
+                          }}
+                        />
+                      }
+                    >
+                      <TerminalSquareIcon aria-hidden="true" className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom">{tk(lang, "Terminal", "Terminal")}</TooltipPopup>
+                  </Tooltip>
+                  <Popover>
+                    <Tooltip>
+                      <TooltipTrigger
+                        delay={200}
+                        closeDelay={80}
+                        render={
+                          <PopoverTrigger
+                            render={
+                              <Button
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label={tk(lang, "Commit, Push & PR", "Commit, Push & PR")}
+                              />
+                            }
+                          />
+                        }
+                      >
+                        <GitBranchIcon aria-hidden="true" className="size-3.5" />
+                      </TooltipTrigger>
+                      <TooltipPopup side="bottom">
+                        {tk(lang, "Commit, Push & PR", "Commit, Push & PR")}
+                      </TooltipPopup>
+                    </Tooltip>
+                    <PopoverPopup side="bottom" align="end" width="sm" padding="compact">
+                      <GitActionsControl
+                        compact={false}
+                        showActions
+                        showChanges
+                        gitCwd={gitCwd}
+                        name={item.projectTitle}
+                        workspaceMutationId={null}
+                        activeThreadRef={threadRef}
+                        onOpenChanges={() => {
+                          if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                          setShowFilesSplitPane(false);
+                          setShowTerminalSplitPane(false);
+                          setShowDiffSplitPane(true);
+                        }}
+                      />
+                    </PopoverPopup>
+                  </Popover>
                 </>
               ) : null}
               {item.column === "confirm" && onMarkViewedAndNext ? (
@@ -1191,15 +1382,29 @@ export function KanbanPreviewDrawer({
                 </Button>
               ) : null}
               {item.column !== "archived" ? (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  aria-label={tk(lang, "Arsipkan (Cmd/Ctrl+Shift+A)", "Archive (Cmd+Shift+A)")}
-                  onClick={onSettle}
-                >
-                  <CheckIcon className="size-3.5" />
-                  {tk(lang, "Arsip", "Archive")}
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger
+                    delay={200}
+                    closeDelay={80}
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={tk(
+                          lang,
+                          "Arsipkan (Cmd/Ctrl+Shift+A)",
+                          "Archive (Cmd+Shift+A)",
+                        )}
+                        onClick={onSettle}
+                      />
+                    }
+                  >
+                    <ArchiveIcon aria-hidden="true" className="size-3.5" />
+                  </TooltipTrigger>
+                  <TooltipPopup side="bottom">
+                    {tk(lang, "Arsipkan (Cmd/Ctrl+Shift+A)", "Archive (Cmd+Shift+A)")}
+                  </TooltipPopup>
+                </Tooltip>
               ) : (
                 <Button size="xs" variant="ghost" onClick={onUnsettle}>
                   <RotateCcwIcon className="size-3.5" />
@@ -1352,7 +1557,7 @@ export function KanbanPreviewDrawer({
               <button
                 type="button"
                 onClick={onAttachDefaultPipeline}
-                className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 py-0.5 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+                className="inline-flex items-center gap-1 rounded-md border border-input bg-background px-2 py-0.5 text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring dark:bg-input/32"
               >
                 <WorkflowIcon className="size-3" />
                 {tk(
@@ -1537,14 +1742,14 @@ export function KanbanPreviewDrawer({
               ) : null}
 
               {latestProposedPlan ? (
-                <div className="mb-2.5 flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2.5">
+                <div className="mb-2.5 flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/45 px-3.5 py-2.5">
                   <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
-                    <ListChecksIcon className="size-4 shrink-0 text-primary" />
+                    <ListChecksIcon aria-hidden="true" className="size-4 shrink-0 text-foreground" />
                     <span className="truncate">
                       {tk(
                         lang,
-                        "Rencana siap — setujui untuk beralih ke mode eksekusi",
-                        "Plan ready — approve to switch to execution mode",
+                        "Rencana siap. Setujui untuk beralih ke mode eksekusi.",
+                        "Plan ready. Approve to switch to execution mode.",
                       )}
                     </span>
                   </div>
@@ -1553,7 +1758,7 @@ export function KanbanPreviewDrawer({
                     disabled={implementingPlan}
                     onClick={() => void handleImplementProposedPlan()}
                   >
-                    <PlayIcon className="size-3" />
+                    <PlayIcon aria-hidden="true" className="size-3" />
                     {implementingPlan
                       ? tk(lang, "Memulai…", "Starting…")
                       : tk(lang, "Setujui & jalankan", "Approve & run")}
@@ -1562,15 +1767,14 @@ export function KanbanPreviewDrawer({
               ) : null}
 
               {queuedRuns.length > 0 ? (
-                <div className="mb-2.5 flex flex-col gap-1.5 rounded-xl border border-border/65 bg-muted/25 px-3 py-2">
+                <div className="mb-2.5 flex flex-col gap-1.5 rounded-lg border border-border bg-muted/30 px-3 py-2">
                   <div className="flex items-center justify-between text-2xs font-medium text-muted-foreground">
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="size-1.5 rounded-full bg-info" />
-                      {tk(
-                        lang,
-                        `Antrean pesan · ${queuedRuns.length}`,
-                        `Queued · ${queuedRuns.length}`,
-                      )}
+                      <span aria-hidden="true" className="size-1.5 rounded-full bg-info" />
+                      <span>{tk(lang, "Antrean pesan", "Queued")}</span>
+                      <Badge variant="outline" size="sm" className="tabular-nums">
+                        {queuedRuns.length}
+                      </Badge>
                     </span>
                   </div>
                   <div className="flex flex-col gap-1">
@@ -1625,10 +1829,8 @@ export function KanbanPreviewDrawer({
 
               <div
                 className={cn(
-                  "flex flex-col gap-2.5 rounded-xl border bg-background px-3.5 py-2.5 transition-all focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/15",
-                  dragOverReply
-                    ? "border-primary bg-primary/5 ring-2 ring-inset ring-primary/30"
-                    : "border-border/75",
+                  "flex flex-col gap-2.5 rounded-lg border bg-background px-3.5 py-2.5 shadow-xs/5 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-inset focus-within:ring-ring/24 dark:bg-input/32",
+                  dragOverReply ? "border-ring bg-accent/25 ring-2 ring-inset ring-ring/30" : "border-input",
                 )}
               >
                 {replyAttachments.length > 0 ? (
@@ -1773,10 +1975,10 @@ export function KanbanPreviewDrawer({
                           : tk(lang, "Beralih ke mode Plan", "Switch to Plan mode")
                       }
                       className={cn(
-                        "inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
+                        "inline-flex h-7 items-center gap-1 rounded-[var(--control-radius)] border px-2 text-2xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                         interactionMode === "plan"
-                          ? "border-primary/40 bg-primary/12 text-primary"
-                          : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                          ? "border-ring bg-accent text-foreground"
+                          : "border-transparent bg-transparent text-muted-foreground hover:bg-accent/55 hover:text-foreground",
                       )}
                     >
                       <ListChecksIcon className="size-3" />
@@ -1869,9 +2071,11 @@ export function KanbanPreviewDrawer({
                         ? (activeFileSurface.attachment?.name ??
                           activeFileSurface.relativePath ??
                           tk(lang, "Pratinjau file", "File preview"))
-                        : showFilesSplitPane
-                          ? tk(lang, "Files proyek", "Project files")
-                          : tk(lang, "Perubahan (Git Diff)", "Changes (Git Diff)")}
+                        : showTerminalSplitPane
+                          ? tk(lang, "Terminal", "Terminal")
+                          : showFilesSplitPane
+                            ? tk(lang, "Files proyek", "Project files")
+                            : tk(lang, "Perubahan (Git Diff)", "Changes (Git Diff)")}
                     </span>
                     {(showFilesSplitPane || showFileSplitPane) && item.workspaceRoot ? (
                       <>
@@ -1904,6 +2108,7 @@ export function KanbanPreviewDrawer({
                           onClick={() => {
                             setDismissedPanelRev(rightPanelRevision);
                             setShowDiffSplitPane(false);
+                            setShowTerminalSplitPane(false);
                             setShowFilesSplitPane(true);
                           }}
                           className="rounded-md bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1915,6 +2120,7 @@ export function KanbanPreviewDrawer({
                           onClick={() => {
                             setDismissedPanelRev(rightPanelRevision);
                             setShowFilesSplitPane(false);
+                            setShowTerminalSplitPane(false);
                             setShowDiffSplitPane(true);
                           }}
                           className="rounded-md bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1932,6 +2138,7 @@ export function KanbanPreviewDrawer({
                       if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
                       setShowDiffSplitPane(false);
                       setShowFilesSplitPane(false);
+                      setShowTerminalSplitPane(false);
                     }}
                   >
                     <XIcon className="size-3.5" />
@@ -1984,6 +2191,52 @@ export function KanbanPreviewDrawer({
                         selectedFilePending={false}
                         workspaceMutationId={null}
                       />
+                    ) : showTerminalSplitPane ? (
+                      activeTerminalSurface ? (
+                        <PersistentThreadTerminalPanel
+                          visible={showTerminalSplitPane && !showFileSplitPane}
+                          threadRef={threadRef}
+                          surface={activeTerminalSurface}
+                          launchContext={null}
+                          keybindings={serverConfig?.keybindings ?? []}
+                          onAddTerminalContext={(selection) => {
+                            const snippet = [
+                              `\`\`\`text`,
+                              `# ${selection.terminalLabel} (${selection.lineStart}-${selection.lineEnd})`,
+                              selection.text,
+                              `\`\`\``,
+                            ].join("\n");
+                            setReplyText((prev) => (prev.trim() ? `${prev}\n\n${snippet}` : snippet));
+                          }}
+                          onSplitTerminal={() => handleSplitPanelTerminal("horizontal")}
+                          onSplitTerminalVertical={() => handleSplitPanelTerminal("vertical")}
+                          onNewTerminal={handleLaunchNewPanelTerminal}
+                          onActiveTerminalChange={(terminalId) => {
+                            useRightPanelStore
+                              .getState()
+                              .activateTerminal(threadRef, activeTerminalSurface.id, terminalId);
+                          }}
+                          onCloseTerminal={handleClosePanelTerminal}
+                        />
+                      ) : (
+                        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+                          <TerminalSquareIcon
+                            aria-hidden="true"
+                            className="size-6 text-muted-foreground"
+                          />
+                          <p className="text-xs text-muted-foreground">
+                            {tk(
+                              lang,
+                              "Belum ada sesi terminal aktif untuk task ini.",
+                              "No active terminal session for this task.",
+                            )}
+                          </p>
+                          <Button size="xs" onClick={handleLaunchNewPanelTerminal}>
+                            <TerminalSquareIcon aria-hidden="true" className="size-3.5" />
+                            {tk(lang, "Buka terminal baru", "Open new terminal")}
+                          </Button>
+                        </div>
+                      )
                     ) : showFilesSplitPane ? (
                       <FileBrowserPanel
                         key={`${environmentId}:${item.workspaceRoot ?? ""}`}
@@ -2029,6 +2282,7 @@ export function KanbanPreviewDrawer({
               onOpenFile={(relativePath, lineNumber) => {
                 setShowDiffSplitPane(false);
                 setShowFilesSplitPane(false);
+                setShowTerminalSplitPane(false);
                 useRightPanelStore.getState().openFile(threadRef, relativePath, lineNumber);
               }}
               onClose={() => setProjectSearchMode(null)}

@@ -58,8 +58,34 @@ function saveCachedCheck(value: CachedUpdateCheck): void {
   }
 }
 
-const UPDATE_CMD =
-  "curl -fsSL https://raw.githubusercontent.com/muhammadfarizarya/t3code-kanban/main/scripts/install-release.sh | bash";
+export function detectIsWindows(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const uaData = (navigator as Navigator & { readonly userAgentData?: { readonly platform?: string } })
+    .userAgentData;
+  const platform = uaData?.platform ?? navigator.platform ?? "";
+  if (/win/i.test(platform)) return true;
+  return /windows/i.test(navigator.userAgent ?? "");
+}
+
+export function extractT3BaseVersion(tag: string): string | null {
+  const match = /^(v?\d+\.\d+\.\d+)/i.exec(tag.trim());
+  return match ? match[1]!.toLowerCase().replace(/^([^v])/, "v$1") : null;
+}
+
+export function buildUpdateCommand(tag: string, isWindows: boolean): string {
+  const cleanTag = tag.trim();
+  const safeTag = /^v?\d+\.\d+\.\d+(?:-kanban\.\d+)?$/i.test(cleanTag) ? cleanTag : "";
+  if (isWindows) {
+    const psUrl = `https://raw.githubusercontent.com/${REPO}/main/scripts/install-release.ps1`;
+    return safeTag
+      ? `& ([scriptblock]::Create((irm ${psUrl}))) -Tag ${safeTag}`
+      : `irm ${psUrl} | iex`;
+  }
+  const shUrl = `https://raw.githubusercontent.com/${REPO}/main/scripts/install-release.sh`;
+  return safeTag
+    ? `curl -fsSL ${shUrl} | bash -s -- ${safeTag}`
+    : `curl -fsSL ${shUrl} | bash`;
+}
 
 export function KanbanUpdateBadge({ langOverride }: { readonly langOverride?: KanbanLang }) {
   const detectedLang = useKanbanLang();
@@ -120,15 +146,25 @@ export function KanbanUpdateBadge({ langOverride }: { readonly langOverride?: Ka
     return null;
   }
 
+  const isWindows = detectIsWindows();
+  const updateCmd = buildUpdateCommand(info.latestTag, isWindows);
+  const currentBase = extractT3BaseVersion(KANBAN_CURRENT_RELEASE);
+  const latestBase = extractT3BaseVersion(info.latestTag);
+  const baseVersionChanged = Boolean(currentBase && latestBase && currentBase !== latestBase);
+
   const handleCopy = () => {
-    void navigator.clipboard?.writeText(UPDATE_CMD).then(() => {
+    void navigator.clipboard?.writeText(updateCmd).then(() => {
       setCopied(true);
       toastManager.add({
         type: "success",
         title: tk(
           lang,
-          "Perintah update disalin. Tekan Ctrl/Cmd+R setelah selesai.",
-          "Update command copied. Press Cmd/Ctrl+R after running.",
+          isWindows
+            ? "Perintah PowerShell disalin. Tekan Ctrl+R setelah selesai."
+            : "Perintah update disalin. Tekan Cmd/Ctrl+R setelah selesai.",
+          isWindows
+            ? "PowerShell command copied. Press Ctrl+R after running."
+            : "Update command copied. Press Cmd/Ctrl+R after running.",
         ),
       });
       window.setTimeout(() => setCopied(false), 2000);
@@ -173,6 +209,23 @@ export function KanbanUpdateBadge({ langOverride }: { readonly langOverride?: Ka
               {info.body}
             </p>
           ) : null}
+          {baseVersionChanged ? (
+            <p className="mt-2 rounded-md border border-warning/35 bg-warning/8 px-2 py-1 text-2xs text-warning-foreground dark:bg-warning/16">
+              {tk(
+                lang,
+                `Rilis ini untuk T3 Code ${latestBase} (saat ini ${currentBase}). Update aplikasi T3 Code terlebih dahulu.`,
+                `This release targets T3 Code ${latestBase} (current: ${currentBase}). Update T3 Code first.`,
+              )}
+            </p>
+          ) : null}
+          <div className="mt-2.5 flex flex-col gap-1">
+            <span className="text-[10px] font-medium text-muted-foreground">
+              {isWindows ? "Windows (PowerShell)" : "macOS / Linux (Bash)"}
+            </span>
+            <code className="block max-h-16 overflow-auto rounded-md border border-border bg-muted/50 px-2 py-1.5 font-mono text-[10px] leading-relaxed break-all text-foreground select-all">
+              {updateCmd}
+            </code>
+          </div>
           <div className="mt-3 flex items-center justify-between gap-2">
             <Button size="xs" onClick={handleCopy}>
               {copied ? (

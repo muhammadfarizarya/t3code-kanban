@@ -1,5 +1,5 @@
 /* oxlint-disable shadcn/no-arbitrary-values -- compact card typography and hairline shadow */
-import { type DragEvent, useEffect, useState } from "react";
+import { type DragEvent, type ReactNode, useEffect, useState } from "react";
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
@@ -16,6 +16,7 @@ import {
 
 import { cn } from "~/lib/utils";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import type { KanbanCollection } from "./kanbanStorage";
 import {
@@ -80,6 +81,41 @@ function LiveElapsedBadge({
           )
         : formatElapsedCompact(elapsedSec)}
     </span>
+  );
+}
+
+function CardIconAction({
+  label,
+  className,
+  onClick,
+  children,
+}: {
+  readonly label: string;
+  readonly className?: string;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        delay={200}
+        closeDelay={80}
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            onClick={onClick}
+            className={cn(
+              "inline-flex items-center justify-center rounded-md p-1 transition-colors hover:bg-muted",
+              className,
+            )}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{label}</TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -190,68 +226,58 @@ export function KanbanThreadCard({
         className="absolute top-2 right-2 z-10 hidden items-center gap-0.5 rounded-lg border border-border/70 bg-popover/95 p-0.5 shadow-md ring-1 ring-border/30 backdrop-blur-xs group-hover:flex"
         onClick={(e) => e.stopPropagation()}
       >
-        <button
-          type="button"
-          aria-label={tk(lang, "Buka tampilan penuh", "Open full thread")}
+        <CardIconAction
+          label={tk(lang, "Buka tampilan penuh", "Open full thread")}
           onClick={() => onOpenFull(item)}
-          className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-muted"
+          className="text-primary"
         >
-          <ArrowUpRightIcon className="size-3" />
-          {tk(lang, "Buka", "Open")}
-        </button>
+          <ArrowUpRightIcon className="size-3.5" />
+        </CardIconAction>
         {item.column !== "archived" ? (
-          <button
-            type="button"
-            aria-label={tk(lang, "Arsipkan", "Archive")}
+          <CardIconAction
+            label={tk(lang, "Arsipkan", "Archive")}
             onClick={() => onSettle(item)}
-            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-success hover:bg-muted"
+            className="text-success"
           >
-            <CheckIcon className="size-3" />
-            {tk(lang, "Arsip", "Archive")}
-          </button>
+            <CheckIcon className="size-3.5" />
+          </CardIconAction>
         ) : (
-          <button
-            type="button"
-            aria-label={tk(lang, "Pulihkan ke Perlu Ditinjau", "Restore to Needs Review")}
+          <CardIconAction
+            label={tk(lang, "Pulihkan ke Perlu Ditinjau", "Restore to Needs Review")}
             onClick={() => onUnsettle(item)}
-            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-foreground hover:bg-muted"
+            className="text-foreground"
           >
-            <RotateCcwIcon className="size-3" />
-            {tk(lang, "Pulihkan", "Restore")}
-          </button>
+            <RotateCcwIcon className="size-3.5" />
+          </CardIconAction>
         )}
-        <button
-          type="button"
-          aria-label={tk(lang, "Ubah nama thread", "Rename thread")}
+        <CardIconAction
+          label={tk(lang, "Ubah nama thread", "Rename thread")}
           onClick={() => onStartRename(item.key)}
-          className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="text-muted-foreground hover:text-foreground"
         >
           <PencilIcon className="size-3" />
-        </button>
-        <button
-          type="button"
-          aria-label={
+        </CardIconAction>
+        <CardIconAction
+          label={
             item.thread.pinnedAt
               ? tk(lang, "Lepas sematan", "Unpin")
               : tk(lang, "Sematkan", "Pin")
           }
           onClick={() => onTogglePin(item)}
-          className={cn(
-            "rounded-md p-1 hover:bg-muted",
-            item.thread.pinnedAt ? "text-primary" : "text-muted-foreground hover:text-foreground",
-          )}
+          className={
+            item.thread.pinnedAt ? "text-primary" : "text-muted-foreground hover:text-foreground"
+          }
         >
           <PinIcon className="size-3" />
-        </button>
+        </CardIconAction>
         {collections.length > 0 ? (
-          <button
-            type="button"
-            aria-label={tk(lang, "Tambahkan ke grup", "Add to tag group")}
+          <CardIconAction
+            label={tk(lang, "Tambahkan ke grup", "Add to tag group")}
             onClick={() => onToggleTagMenu(item.key)}
-            className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="text-muted-foreground hover:text-foreground"
           >
             <TagIcon className="size-3" />
-          </button>
+          </CardIconAction>
         ) : null}
       </div>
 

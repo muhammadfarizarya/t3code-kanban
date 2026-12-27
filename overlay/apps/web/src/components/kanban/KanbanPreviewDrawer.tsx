@@ -1575,21 +1575,6 @@ export function KanbanPreviewDrawer({
                 );
               })()}
             </div>
-          ) : onAttachDefaultPipeline ? (
-            <div className="flex items-center gap-1.5 text-2xs">
-              <button
-                type="button"
-                onClick={onAttachDefaultPipeline}
-                className="inline-flex items-center gap-1 rounded-md border border-input bg-background px-2 py-0.5 text-muted-foreground outline-none transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring dark:bg-input/32"
-              >
-                <WorkflowIcon className="size-3" />
-                {tk(
-                  lang,
-                  "Aktifkan Pipeline (Plan → Execute)",
-                  "Enable Pipeline (Plan → Execute)",
-                )}
-              </button>
-            </div>
           ) : null}
 
           {item.thread.goal?.objective ||

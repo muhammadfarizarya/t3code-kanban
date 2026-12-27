@@ -4,88 +4,109 @@
 
 <h1 align="center">T3 Code Kanban</h1>
 
-<p align="center">An attention-first 4-column Kanban board built right into T3 Code.</p>
+<p align="center">An attention-first Kanban, Pipeline, Gantt &amp; Scheduled Tasks workspace built right into T3 Code.</p>
 
 <p align="center">
-  <a href="https://github.com/fingerless-527/t3code-kanban/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://github.com/muhammadfarizarya/t3code-kanban/releases/latest"><strong>Releases</strong></a> ·
+  <a href="#views">Views</a> ·
+  <a href="#key-features">Features</a> ·
   <a href="#install-in-30-seconds">Quick Start</a> ·
-  <a href="#let-your-agent-install-it">Agent Install</a> ·
-  <a href="#build-from-source">Build from Source</a> ·
-  <a href="./README_CN.md">简体中文</a>
+  <a href="#development--build-from-source">Dev &amp; Build</a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/T3_Code-v0.1.17-111827?style=flat-square" alt="T3 Code v0.1.17" />
-  <img src="https://img.shields.io/badge/Release-v0.1.17--kanban.1-2563EB?style=flat-square" alt="Release v0.1.17-kanban.1" />
+  <img src="https://img.shields.io/badge/T3_Code-v0.1.17%20%7C%20v0.1.18-111827?style=flat-square" alt="T3 Code v0.1.17 and v0.1.18" />
+  <img src="https://img.shields.io/badge/UI-EN%20%2F%20ID-2563EB?style=flat-square" alt="Bilingual EN and ID UI" />
   <img src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square" alt="MIT License" />
   <img src="https://img.shields.io/badge/Binary_Patch-None-10B981?style=flat-square" alt="No Binary Patch" />
 </p>
 
 <p align="center">
-  <img src="./assets/hero-board-en.png" width="100%" alt="T3 Code Kanban 4-column attention board: Todo, Running with live elapsed timers, Needs Review with native green checkmark and Mark all read, and Viewed/Archived" />
+  <img src="./assets/hero-board-en.png" width="100%" alt="T3 Code Kanban workspace preview (upstream screenshot; refresh pending after pairing)" />
 </p>
 
-When you run 5–15 AI agents in parallel across projects and machines, a flat sidebar turns into noise. You stop seeing what is still running, what just finished waiting for your review, and what you have already checked.
-
-**T3 Code Kanban** drops a calm, attention-driven Kanban workspace straight into [T3 Code](https://github.com/pingdotgg/t3code) via its official **Use Custom Frontend** loader — no separate server, no binary hacks, bilingual English & Chinese UI following T3's locale, and one click to revert anytime.
+> Personal fork of [fingerless-527/t3code-kanban](https://github.com/fingerless-527/t3code-kanban) adding **EN/ID bilingual UI**, **Threebot Pipeline**, **Manageable Columns**, **interactive Gantt view with `dd-MM-yyyy` dates**, **native Scheduled Tasks + Cron converter**, **seamless auto-sync**, **Files/Terminal/Git panes**, and **native T3 Code visual alignment**.
 
 ---
 
-## How it organizes your attention
+## Views
 
-| Column | What lands here | What you do |
+Switch between 5 views from the top segmented header:
+
+| View | Purpose | Highlights |
 | --- | --- | --- |
-| **Todo** | Your local task queue, filterable by high priority | Press `N` to add (optional isolated Git **Worktree** + voice input), or drag into **Running** |
-| **Running** | Active threads executing across local and linked remote hosts, with live 1s timers & `>10m` slow alerts | Monitor concurrency at a glance, or click to inspect / steer / stop |
-| **Needs Review** | Newly completed runs (native green `✓`), pending approvals, `ask_question`, plans, and errors | Triage fast in the centered modal (`Cmd+Shift+D` viewed & next, `Cmd+Shift+A` archive & next) or **Mark all read** |
-| **Viewed / Archived** | Threads you have already checked, **pinned first, then strictly chronological** | Continue, pin, batch-archive stale items, or toggle 7-day archive |
+| **Board** | Attention-first daily triage | `Todo` (`Todo` / `High` filter), `Running` (live timer & slow alerts), `Needs Review` (Mark all read), `Viewed / Archived`, plus optional **Scheduled** column (minimized by default) |
+| **Pipeline** | Multi-stage agent workflow | Dynamic manageable columns (`Todo` → `Plan` → `Execute` → custom presets like `UI Test`, `QA`, `Security`, `Docs` → `Done` / `Archived`), per-column **Threebot Bot** + model + mode (`plan`/`default`), **`Edit prompt`** override modal, and **`Direct`** auto-advance |
+| **Projects** | Project-grouped overview | Summary cards per project with quick new-thread actions |
+| **List** | Compact tabular triage | Filterable rows with stale-3d selection and batch settle/archive |
+| **Gantt** | Timeline & schedule tracking | `Day`/`Week`/`Month` zoom, `Project`/`Status`/`Flat` grouping, **`dd-MM-yyyy`** date format, drag-to-reschedule & edge resize handles, milestone diamonds for due-date-only tasks, collapsed group **summary bars** (merged date span + `% remaining`), collapsible **Unscheduled** tray (click Todo to edit), and collapsible read-only **Scheduled** group |
 
-Need zero distractions? Click **Focus** in the top bar to switch to a spacious 2-column **Running + Needs Review** layout. On narrow or 13-inch split screens, columns keep a comfortable minimum width with smooth horizontal scrolling.
+Need zero distractions? Click **Focus** on **Board** to collapse down to a spacious 2-column **Running + Needs Review** layout.
 
 ---
 
-## What you get
+## Key Features
 
-- **Stay on the board.** Create a task (with optional **New Worktree** isolation and native voice dictation) and hit `Enter` (`Shift+Enter` for newline) — it dispatches directly into **Running** without yanking you away.
-- **Full native modal + Git Diff & PPT/PDF split pane.** Click any card (or a desktop/in-app completion notification) to open a centered native T3 timeline with inline command approvals, `ask_question` choices, one-click Plan Ready approval, **native Git Diff split pane** (with changed-file count), HTML/PPT/PDF split preview, draggable split divider (`35%–68%`), image lightbox, and earlier history loading.
-- **Superhuman-speed review flow.** Live remaining review counter in the modal header, `Cmd+Shift+D` to mark viewed & jump to the next review item, `Cmd+Shift+A` to archive & jump next, and a one-click **Mark all read** button on the **Needs Review** column.
-- **Zero-lag continuous follow-ups.** Steer or queue follow-ups while the agent is still thinking with instant optimistic rendering, visible queued tray (`Send now` / cancel), native 3-column model & effort picker with favorites (`★`), `Plan / Default` & `Full / Ask` runtime mode toggles, native voice input, `↑`/`↓` prompt history recall, and full text + screenshot draft persistence across `Esc`.
-- **Clean signal-first cards.** Live running timer + `>10m` stall warning on active cards, mutually exclusive primary status badge, hover-revealed model tag, 1-line status/reply micro-snippets, and unified **pinned-first chronological sorting** across all columns and views.
-- **Bilingual UI & silent update badge.** Automatically follows T3's English or Chinese locale, and silently checks GitHub Releases once every 24h so you get a subtle, dismissible top-bar badge with a one-click copy update command when a new build drops.
+### Threebot Integration & Manageable Pipeline
+- **Native Bot discovery** via T3 Code's `projectEnvironment.readFile` (`.bot/bot.json`, `AGENTS.md` before `<!-- bot:managed:start -->`, `memory/MEMORY.md`, and `.bot/skills/*/SKILL.md`) — no separate auth bypass or direct gateway calls required.
+- **Per-column Bot, Model & Prompt**: pick a Threebot Bot (searchable Select2-style picker) and/or model per column, set interaction mode (`plan` uses a structured read-only `/plan` directive across models), and edit or replace each stage's default prompt in a spacious modal.
+- **Manage Columns modal**: show/hide columns, reorder with `↑`/`↓`, add custom stages or presets (`UI Test`, `QA`, `Security`, `Docs`), attach Threebot skills or custom checklists, and toggle `Auto-advance`.
+- **`Direct` flag**: visible directly in New Task (`N`) and inline Todo edit; when enabled, completing `Execute` automatically advances to the next auto-advance column until `Done`.
+
+### Scheduled Tasks (Cron & Native T3 Code / Threebot Sync)
+- Built directly on **T3 Code's persistent server-side `ScheduledTasks` engine** — the exact same scheduler subscribed to by **Threebot Routines**, so schedules keep running when the browser is closed and stay in sync automatically.
+- Header **`CalendarClock`** button (with active/failed dot indicator) opens a quick manager modal supporting:
+  - **Daily / Weekly (`fixed_time`)** with weekday chips
+  - **Interval** (`>= 1 min` with quick presets)
+  - **Once (`dd-mm-yyyy HH:MM`)**
+  - **5-field Cron converter** (`*/N * * * *`, `0 */H * * *`, `M H * * *`, `M H * * DOW`) with live human-readable preview
+  - Quick **Run now**, **Pause/Enable**, **Edit**, **Delete**, and **Full settings** link (`/settings/scheduled-tasks`) for Webhooks, HMAC signatures, and Gate scripts.
+- Quick **`Schedule`** button inside **New Task (`N`)** and **Edit Todo** modals.
+- Optional **`Scheduled`** column in Board & Pipeline (**minimized by default**; expand via the **`Scheduled`** button in the filter bar) and a default-collapsed read-only **`Scheduled`** group in Gantt.
+
+### Gantt & `dd-MM-yyyy` Date Range Picker
+- Optional **`Start date` / `Due date`** picker in New Task, inline Todo edit, Edit Todo modal, Preview Drawer header, and Gantt rows/tray.
+- Always displays **`dd-MM-yyyy`** (day-month-year) with typed input (`dd-mm-yyyy`, `dd/mm/yyyy`, or `yyyy-mm-dd`), quick chips (`Today`, `Tomorrow`, `+3d`, `+1w`, `Clear`), and automatic healing of legacy 2-digit `00xx` years (e.g., `0026-12-27` → `2026-12-27`).
+- Compact `dueDate` badge appears on Board, Pipeline, and Todo cards **only when set** (highlighted in error style when overdue).
+
+### Seamless Auto-Sync (`.t3-kanban/backlog.json`)
+- **Zero-setup sync**: automatically picks an anchor (latest existing `.t3-kanban/backlog.json`, else scratch project, else first active project).
+- **Live cross-device updates**: debounced push (600ms), window-focus pull, and 20s polling (paused automatically while the tab is hidden).
+- **Show-only-on-error indicator**: stays invisible when healthy; shows a warning icon with Retry, anchor switcher, and collapsible **Manual backup (JSON)** export/import only if sync fails.
+- Syncs Todos, Tags, Pipeline defaults, per-thread pipelines, and thread Start/Due schedules.
+
+### Preview Modal, Files, Terminal & Git
+- **Centered native T3 timeline** with inline approvals, `ask_question`, Plan Ready controls, **Git Diff split pane**, HTML/PPT/PDF preview, and draggable divider.
+- **Files browser pane** with **`Ctrl+P`** quick file open and **`Ctrl+Shift+F`** content search overlay.
+- **Native Ghostty Terminal pane** right inside the preview drawer.
+- **Git Actions popover** (`Commit`, `Push`, `PR`) with icon-only header controls (`Files`, `Terminal`, `Git`, `Archive`) and tooltips.
+- **`/`, `$`, and `@` autocomplete** for commands, skills (provider + Threebot), and project files/folders in New Task, Column Prompt, inline Todo edit, Edit Todo modal, and Preview quick reply.
+- **Usage & Limits** button in the header (warning/critical severity dot, opens full `/usage` view).
+
+### Visual System & Localization
+- Aligned with native T3 Code tokens (`surface-glass`, `dialog-glass`, `dropdown-glass`, `ToggleGroup`, `Badge`, `Kbd`, Light & Dark dual-mode colors) and searchable Portal Select2-style pickers for **Project** and **Threebot Bot**.
+- Bilingual **English (`EN`)** and **Bahasa Indonesia (`ID`)** toggle in the top bar.
 
 <p align="center">
-  <img src="./assets/hero-modal-en.png" width="100%" alt="Centered native T3 thread modal with Git Diff split pane, draggable divider, remaining review counter, Plan/Full toggles, voice input, and quick reply" />
+  <img src="./assets/hero-modal-en.png" width="100%" alt="T3 Code Kanban preview modal (upstream screenshot; refresh pending after pairing)" />
 </p>
 
 ---
 
 ## Install in 30 seconds
 
-Matches **T3 Code v0.1.17** *(check yours in T3 Code → About)*. No Node, Git, or build tools needed.
+Matches **T3 Code v0.1.17** & **v0.1.18** via **View → Use Custom Frontend…**
 
 | Platform | Command |
 | --- | --- |
-| **macOS / Linux** | `curl -fsSL https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.sh \| bash` |
-| **Windows (PowerShell)** | `irm https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.ps1 \| iex` |
-| **Manual zip** | Download `t3code-kanban-dist-v0.1.17.zip` from [Releases](https://github.com/fingerless-527/t3code-kanban/releases/latest) and unzip |
+| **macOS / Linux** | `curl -fsSL https://raw.githubusercontent.com/muhammadfarizarya/t3code-kanban/main/scripts/install-release.sh \| bash` |
+| **Windows (PowerShell)** | `irm https://raw.githubusercontent.com/muhammadfarizarya/t3code-kanban/main/scripts/install-release.ps1 \| iex` |
 
-Then load it inside T3 Code:
+Then in T3 Code:
 
-1. Open **View → Use Custom Frontend…** (`视图 → 使用自定义前端…`) in the top menu bar.
-2. Pick the unzipped `dist` folder containing `index.html` (default: `~/.t3code-kanban/dist`) and click **Trust & Use**.
-3. Open **Kanban** in the bottom sidebar utility bar (or the top Kanban entry in the sidebar).
-
-### Updating to the latest release
-
-Already installed? Re-run the exact same one-line command above (or copy it from the in-app update badge) — the installer automatically fetches the latest release, backs up your previous version to `~/.t3code-kanban/dist.prev`, and swaps `dist` in place. Then press **`Cmd+R`** (`Ctrl+R` on Windows/Linux) in T3 Code to reload (no need to re-trust).
-
-### Let your agent install it
-
-Prefer not to touch a terminal? Paste this into T3 Code (or Claude Code / Codex):
-
-```text
-Download and unpack the latest prebuilt release of https://github.com/fingerless-527/t3code-kanban into ~/.t3code-kanban/dist using its install script, verify index.html exists, and print the exact folder path for me to select in View -> Use Custom Frontend. Do not modify the T3 Code app binary or desktop-settings.json.
-```
+1. Open **View → Use Custom Frontend…**.
+2. Select the unpacked `dist` folder containing `index.html` (default: `~/.t3code-kanban/dist`) and click **Trust & Use**.
+3. Open **Kanban** in the sidebar.
 
 ---
 
@@ -94,48 +115,59 @@ Download and unpack the latest prebuilt release of https://github.com/fingerless
 | Shortcut | Action |
 | --- | --- |
 | `N` | Open New Task modal from the board |
-| `/` | Focus the board search input |
-| `Enter` / `Shift+Enter` | Dispatch new task or quick reply / insert newline |
-| `Cmd+Shift+D` / `Ctrl+Shift+D` | Mark current thread viewed & jump to next review item |
-| `Cmd+Shift+A` / `Ctrl+Shift+A` | Archive current thread inside modal & jump to next review item |
+| `/` | Focus the search input (or autocomplete inside prompt inputs) |
+| `$` / `@` | Autocomplete skills / project files & folders in prompt inputs |
+| `Ctrl+P` / `Cmd+P` | Quick file search inside the Files preview pane |
+| `Ctrl+Shift+F` / `Cmd+Shift+F` | Content search inside the Files preview pane |
+| `Enter` / `Shift+Enter` | Save new task to Todo (or send quick reply) / insert newline |
+| `Cmd+Enter` / `Ctrl+Enter` | Dispatch new task immediately from modal |
+| `Cmd+Shift+D` / `Ctrl+Shift+D` | Mark viewed & jump to next review item |
+| `Cmd+Shift+A` / `Ctrl+Shift+A` | Archive inside modal & jump to next review item |
 | `Alt+←` / `Alt+→` | Step to previous / next thread inside preview modal |
-| `↑` / `↓` (empty composer) | Recall previous sent messages in the current thread |
-| `Esc` | Cancel inline rename, close split Diff/file preview, or close modal (keeps text & screenshot drafts) |
+| `Esc` | Close active popover, split pane, or modal (keeps drafts) |
 | `Cmd+V` / `Ctrl+V` | Paste screenshots or files directly into new task or reply |
-| Click desktop / toast notification | Jump straight into that thread's Kanban modal |
-| Double-click card | Jump straight into the full native T3 thread view |
-| Double-click modal title | Rename thread inline |
 
 ---
 
-## Build from source
+## Development & Build from Source
 
 Requires `git`, `node`, `pnpm`, and `vp` (Vite+ CLI, matching upstream `pingdotgg/t3code`).
 
+### Safe dev proxy against live `t3@0.1.17` (with Threebot)
 ```bash
-git clone https://github.com/fingerless-527/t3code-kanban.git
-cd t3code-kanban
-./scripts/build-from-source.sh v0.1.17
+./scripts/dev-v0.1.17.sh
+```
+Serves the Kanban dev frontend on `:5743` proxying your running `t3@0.1.17` (`:3773`) without restarting the backend or Threebot.
+
+### Isolated dev server (`v0.1.18`)
+```bash
+./scripts/dev.sh
 ```
 
-This shallow-clones `pingdotgg/t3code` at the matching version tag, applies the minimal upstream patch in [`patches/`](./patches) plus [`overlay/`](./overlay), and outputs a clean `dist/` folder.
+### Sync overlay after edits
+```bash
+./scripts/sync-overlay.sh && ./scripts/dev-v0.1.17.sh --sync-only
+```
+
+### Build production bundle
+```bash
+./scripts/build-from-source.sh v0.1.18
+```
+Outputs a clean `dist/` folder ready for **View → Use Custom Frontend…**.
 
 ---
 
 ## "Wait — what does this touch?"
 
-Nothing permanent.
-
 - **App binary:** Untouched. Uses T3 Code's built-in Custom Frontend loader.
-- **Your data:** Stays 100% local in your T3 Code server and browser `localStorage` (for local queue, collections, split width, and view preferences). The only optional outbound call is a silent once-per-24h GET to `api.github.com/repos/fingerless-527/t3code-kanban/releases/latest` to check for new frontend builds — zero user data is ever sent.
-- **Reverting:** Open **View → Use Default Frontend** (or clear Custom Frontend) to switch back to stock T3 Code in one click.
-- **Upgrading T3 Code:** Grab the matching release zip here, or run `./scripts/build-from-source.sh <new-tag>`.
+- **Your data:** Stored in your T3 Code server (threads & scheduled tasks), browser `localStorage`, and optional `.t3-kanban/backlog.json` inside your chosen anchor workspace. The only optional outbound request is a silent once-per-24h GET to `api.github.com/repos/muhammadfarizarya/t3code-kanban/releases/latest` for the update badge.
+- **Reverting:** Open **View → Use Default Frontend** to return to stock T3 Code in one click.
 
 ---
 
-## Author, Disclaimer & License
+## Attribution, Disclaimer & License
 
-Built by **会飞的三十 ([fingerless-527](https://github.com/fingerless-527))** — a non-coder from traditional business building calm, daily-driven AI tools & workflows.
+Fork maintained by **[muhammadfarizarya](https://github.com/muhammadfarizarya/t3code-kanban)**. Originally created by **会飞的三十 ([fingerless-527](https://github.com/fingerless-527/t3code-kanban))**.
 
 > **Unofficial community project:** This is an independent, unofficial custom frontend extension and is not affiliated with, sponsored by, or endorsed by T3 Tools, Inc. "T3 Code" is a trademark of T3 Tools, Inc.
 

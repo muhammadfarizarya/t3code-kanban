@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="fingerless-527/t3code-kanban"
-FALLBACK_TAG="v0.1.17-kanban.1"
+REPO="muhammadfarizarya/t3code-kanban"
+FALLBACK_TAG="v0.1.18-kanban.1"
 if [ -n "${1:-}" ]; then
   TAG="$1"
 else
@@ -56,7 +56,7 @@ if [ "$IS_UPDATE" -eq 1 ]; then
   echo "Just press Cmd+R (or Ctrl+R) in T3 Code to reload — no need to re-trust."
 else
   echo "Next step in T3 Code:"
-  echo "  1. Open menu: View -> Use Custom Frontend... (视图 -> 使用自定义前端…)"
+  echo "  1. Open menu: View -> Use Custom Frontend..."
   echo "  2. Choose folder: $DIST_DIR"
-  echo "  3. Click Trust & Use (信任并使用)"
+  echo "  3. Click Trust & Use"
 fi

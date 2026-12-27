@@ -1,0 +1,365 @@
+diff --git a/apps/web/src/components/ThreadNotificationCoordinator.tsx b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+index a2e1005d..e9cddc04 100644
+--- a/apps/web/src/components/ThreadNotificationCoordinator.tsx
++++ b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+@@ -9,6 +9,7 @@ import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-al
+ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+ import type { AnyRouter } from "@tanstack/react-router";
+ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
++import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+ import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+@@ -23,7 +24,6 @@ import {
+ } from "lucide-react";
+ 
+ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+-import { resolveThreadOpenRoute } from "../lib/sideChatPane";
+ import { isWindowsPlatform } from "../lib/utils";
+ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
+ import { environmentSummaries } from "../state/presentation";
+@@ -38,6 +38,7 @@ import {
+   unlockNotificationAudio,
+ } from "../threadNotifications";
+ import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
++import { requestKanbanPreview } from "./kanban/kanbanStorage";
+ import {
+   resolveThreadListStatus,
+   type ThreadListStatus,
+@@ -297,11 +298,10 @@ export function startThreadNotifications(
+     const threadRef = { environmentId, threadId: thread.id };
+     // A thread watched in its own focused window needs no toast or OS notification.
+     if (isThreadPopoutFocused(threadRef)) return;
+-    const openThread = () =>
+-      void router.navigate({
+-        to: "/$environmentId/$threadId",
+-        params: resolveThreadOpenRoute(threadRef, thread, false),
+-      });
++    const openThread = () => {
++      requestKanbanPreview(scopedThreadKey(scopeThreadRef(environmentId, thread.id)));
++      void router.navigate({ to: "/kanban" });
++    };
+     if (
+       inAppNotificationsEnabled &&
+       document.visibilityState === "visible" &&
+@@ -317,6 +317,11 @@ export function startThreadNotifications(
+         description: thread.title,
+         data: {
+           hideCopyButton: true,
++          onCardClick: () => {
++            toastManager.close(toastId);
++            if (revealThreadPopout(threadRef)) return;
++            openThread();
++          },
+           leadingIcon:
+             kind === "completion" ? (
+               <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
+diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
+index 8999090d..593605a5 100644
+--- a/apps/web/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
+@@ -2,6 +2,7 @@ import {
+   ArrowLeftIcon,
+   ArrowRightIcon,
+   ChartNoAxesColumnIcon,
++  KanbanSquareIcon,
+   SettingsIcon,
+   GiftIcon,
+ } from "lucide-react";
+@@ -284,6 +285,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+     void navigate({ to: "/usage" });
+   };
+ 
++  const handleKanbanClick = () => {
++    closeMobileSidebar();
++    void navigate({ to: "/kanban" });
++  };
++
+   const handleWrappedClick = () => {
+     closeMobileSidebar();
+     void navigate({ to: "/wrapped" });
+@@ -344,6 +350,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+               onClick={handleUsageClick}
+             />
+           ) : null}
++          <SidebarUtilityItem
++            icon={<KanbanSquareIcon />}
++            label={gt`Kanban`}
++            onClick={handleKanbanClick}
++          />
+           <SidebarUtilityItem
+             icon={
+               <>
+diff --git a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
+index 71e24284..fb9a427d 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadHeader.tsx
+@@ -19,6 +19,7 @@ import {
+   searchResultElementId,
+   type SearchHighlight,
+ } from "./SidebarSearchResults";
++import { SidebarKanbanEntry } from "../kanban/SidebarKanbanEntry";
+ 
+ export interface SidebarThreadHeaderProps {
+   hasProjects: boolean;
+@@ -63,59 +64,62 @@ export function SidebarThreadHeader({
+     : gt`New thread`;
+ 
+   return (
+-    <div className="isolate flex items-center gap-1">
+-      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+-        <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+-        <SidebarSearchInput
+-          inputRef={searchInputRef}
+-          query={searchQuery}
+-          onQueryChange={onSearchQueryChange}
+-          onFocus={onSearchFocus}
+-          onKeyDown={onSearchKeyDown}
+-          isSearching={isSearching}
+-          resultKeys={searchResultKeys}
+-          highlight={searchHighlight}
+-        />
+-        {isSearching ? (
+-          <Button
+-            type="button"
+-            size="icon-micro"
+-            variant="ghost-muted"
+-            className="shrink-0"
+-            aria-label={gt`Clear thread search`}
+-            onClick={() => {
+-              onClearSearch();
+-              searchInputRef.current?.focus();
+-            }}
+-          >
+-            <XIcon className="size-3" />
+-          </Button>
+-        ) : null}
+-      </div>
+-      <div className="flex shrink-0 items-center">
+-        {hasProjects ? projectScope : null}
+-        <SidebarHeaderIconButton
+-          label={gt`New thread`}
+-          tooltip={
+-            showNewThreadInProjectHint ? (
+-              <span className="flex flex-col gap-0.5">
+-                <span>{newThreadLabel}</span>
+-                <span className="text-muted-foreground">
+-                  {newThreadInProjectShortcutLabel
+-                    ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
+-                    : gt`New thread in current project: Shift+click`}
++    <div className="flex flex-col">
++      <div className="isolate flex items-center gap-1">
++        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
++          <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
++          <SidebarSearchInput
++            inputRef={searchInputRef}
++            query={searchQuery}
++            onQueryChange={onSearchQueryChange}
++            onFocus={onSearchFocus}
++            onKeyDown={onSearchKeyDown}
++            isSearching={isSearching}
++            resultKeys={searchResultKeys}
++            highlight={searchHighlight}
++          />
++          {isSearching ? (
++            <Button
++              type="button"
++              size="icon-micro"
++              variant="ghost-muted"
++              className="shrink-0"
++              aria-label={gt`Clear thread search`}
++              onClick={() => {
++                onClearSearch();
++                searchInputRef.current?.focus();
++              }}
++            >
++              <XIcon className="size-3" />
++            </Button>
++          ) : null}
++        </div>
++        <div className="flex shrink-0 items-center">
++          {hasProjects ? projectScope : null}
++          <SidebarHeaderIconButton
++            label={gt`New thread`}
++            tooltip={
++              showNewThreadInProjectHint ? (
++                <span className="flex flex-col gap-0.5">
++                  <span>{newThreadLabel}</span>
++                  <span className="text-muted-foreground">
++                    {newThreadInProjectShortcutLabel
++                      ? gt`New thread in current project: Shift+click (${{ shortcut: newThreadInProjectShortcutLabel }})`
++                      : gt`New thread in current project: Shift+click`}
++                  </span>
+                 </span>
+-              </span>
+-            ) : (
+-              newThreadLabel
+-            )
+-          }
+-          disabled={newThreadDisabled}
+-          onClick={onNewThread}
+-        >
+-          <SquarePenIcon />
+-        </SidebarHeaderIconButton>
++              ) : (
++                newThreadLabel
++              )
++            }
++            disabled={newThreadDisabled}
++            onClick={onNewThread}
++          >
++            <SquarePenIcon />
++          </SidebarHeaderIconButton>
++        </div>
+       </div>
++      <SidebarKanbanEntry />
+     </div>
+   );
+ }
+diff --git a/apps/web/src/components/sidebar/mainAppLocation.ts b/apps/web/src/components/sidebar/mainAppLocation.ts
+index 18400e36..c169259b 100644
+--- a/apps/web/src/components/sidebar/mainAppLocation.ts
++++ b/apps/web/src/components/sidebar/mainAppLocation.ts
+@@ -17,7 +17,7 @@ export function isAppModalPage(pathname: string) {
+ export function isSidebarUtilityPage(pathname: string) {
+   return (
+     pathname.startsWith("/projects/") ||
+-    /^\/(pull-requests|issues|workflows|wrapped)\/?$/.test(pathname)
++    /^\/(pull-requests|issues|workflows|wrapped|kanban)\/?$/.test(pathname)
+   );
+ }
+ 
+diff --git a/apps/web/src/components/ui/toast.tsx b/apps/web/src/components/ui/toast.tsx
+index 579a3ff0..39bf9d9c 100644
+--- a/apps/web/src/components/ui/toast.tsx
++++ b/apps/web/src/components/ui/toast.tsx
+@@ -45,6 +45,7 @@ export type ThreadToastData = {
+   threadId?: ThreadId | null;
+   leadingIcon?: ReactNode;
+   tooltipStyle?: boolean;
++  onCardClick?: (() => void) | undefined;
+   onClose?: (() => void) | undefined;
+   dismissAfterVisibleMs?: number;
+   hideCopyButton?: boolean;
+@@ -776,10 +777,19 @@ function Toasts({ position }: { position: ToastPosition }) {
+                 </button>
+               </div>
+               <Toast.Content
++                onClick={
++                  toast.data?.onCardClick
++                    ? (event) => {
++                        if ((event.target as HTMLElement).closest("button, a")) return;
++                        toast.data?.onCardClick?.();
++                      }
++                    : undefined
++                }
+                 className={cn(
+                   // overflow-x:clip preserves visible vertical overflow; hidden would force overflow-y:auto
+                   // and clip detail panels.
+                   "pointer-events-auto min-h-0 overflow-y-visible pl-3.5 text-sm transition-opacity duration-250 [overflow-x:clip] data-expanded:opacity-100",
++                  toast.data?.onCardClick && "cursor-pointer",
+                   stackedActionLayout
+                     ? "flex flex-col gap-2 py-2.5 pr-3.5"
+                     : cn("py-3", "flex items-center justify-between gap-1.5", inlineContentEndPad),
+diff --git a/apps/web/src/routeTree.gen.ts b/apps/web/src/routeTree.gen.ts
+index b4dea8ca..06c290a8 100644
+--- a/apps/web/src/routeTree.gen.ts
++++ b/apps/web/src/routeTree.gen.ts
+@@ -24,6 +24,7 @@ import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
+ import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
+ import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
+ import { Route as ChatNewRouteImport } from './routes/_chat.new'
++import { Route as ChatKanbanRouteImport } from './routes/_chat.kanban'
+ import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
+ import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
+ import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
+@@ -132,6 +133,11 @@ const ChatNewRoute = ChatNewRouteImport.update({
+   path: '/new',
+   getParentRoute: () => ChatRoute,
+ } as any)
++const ChatKanbanRoute = ChatKanbanRouteImport.update({
++  id: '/kanban',
++  path: '/kanban',
++  getParentRoute: () => ChatRoute,
++} as any)
+ const ChatIssuesRoute = ChatIssuesRouteImport.update({
+   id: '/issues',
+   path: '/issues',
+@@ -317,6 +323,7 @@ export interface FileRoutesByFullPath {
+   '/welcome': typeof WelcomeRoute
+   '/wrapped': typeof WrappedRoute
+   '/issues': typeof ChatIssuesRoute
++  '/kanban': typeof ChatKanbanRoute
+   '/new': typeof ChatNewRoute
+   '/pull-requests': typeof ChatPullRequestsRoute
+   '/settings': typeof ChatSettingsRouteWithChildren
+@@ -365,6 +372,7 @@ export interface FileRoutesByTo {
+   '/welcome': typeof WelcomeRoute
+   '/wrapped': typeof WrappedRoute
+   '/issues': typeof ChatIssuesRoute
++  '/kanban': typeof ChatKanbanRoute
+   '/new': typeof ChatNewRoute
+   '/pull-requests': typeof ChatPullRequestsRoute
+   '/settings': typeof ChatSettingsRouteWithChildren
+@@ -416,6 +424,7 @@ export interface FileRoutesById {
+   '/welcome': typeof WelcomeRoute
+   '/wrapped': typeof WrappedRoute
+   '/_chat/issues': typeof ChatIssuesRoute
++  '/_chat/kanban': typeof ChatKanbanRoute
+   '/_chat/new': typeof ChatNewRoute
+   '/_chat/pull-requests': typeof ChatPullRequestsRoute
+   '/_chat/settings': typeof ChatSettingsRouteWithChildren
+@@ -468,6 +477,7 @@ export interface FileRouteTypes {
+     | '/welcome'
+     | '/wrapped'
+     | '/issues'
++    | '/kanban'
+     | '/new'
+     | '/pull-requests'
+     | '/settings'
+@@ -516,6 +526,7 @@ export interface FileRouteTypes {
+     | '/welcome'
+     | '/wrapped'
+     | '/issues'
++    | '/kanban'
+     | '/new'
+     | '/pull-requests'
+     | '/settings'
+@@ -566,6 +577,7 @@ export interface FileRouteTypes {
+     | '/welcome'
+     | '/wrapped'
+     | '/_chat/issues'
++    | '/_chat/kanban'
+     | '/_chat/new'
+     | '/_chat/pull-requests'
+     | '/_chat/settings'
+@@ -727,6 +739,13 @@ declare module '@tanstack/react-router' {
+       preLoaderRoute: typeof ChatNewRouteImport
+       parentRoute: typeof ChatRoute
+     }
++    '/_chat/kanban': {
++      id: '/_chat/kanban'
++      path: '/kanban'
++      fullPath: '/kanban'
++      preLoaderRoute: typeof ChatKanbanRouteImport
++      parentRoute: typeof ChatRoute
++    }
+     '/_chat/issues': {
+       id: '/_chat/issues'
+       path: '/issues'
+@@ -1029,6 +1048,7 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
+ 
+ interface ChatRouteChildren {
+   ChatIssuesRoute: typeof ChatIssuesRoute
++  ChatKanbanRoute: typeof ChatKanbanRoute
+   ChatNewRoute: typeof ChatNewRoute
+   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
+   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
+@@ -1042,6 +1062,7 @@ interface ChatRouteChildren {
+ 
+ const ChatRouteChildren: ChatRouteChildren = {
+   ChatIssuesRoute: ChatIssuesRoute,
++  ChatKanbanRoute: ChatKanbanRoute,
+   ChatNewRoute: ChatNewRoute,
+   ChatPullRequestsRoute: ChatPullRequestsRoute,
+   ChatSettingsRoute: ChatSettingsRouteWithChildren,

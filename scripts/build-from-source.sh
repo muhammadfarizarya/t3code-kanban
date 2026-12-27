@@ -2,29 +2,51 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-T3_TAG="${1:-$(cat "$ROOT_DIR/VERSION" | tr -d '[:space:]')}"
-WORK_DIR="${T3CODE_BUILD_DIR:-$ROOT_DIR/build-tmp}"
+if [ -f "$HOME/.config/vite-plus/env" ]; then
+  # shellcheck disable=SC1091
+  . "$HOME/.config/vite-plus/env"
+fi
+VP_NODE_BIN="$(find "$HOME/.local/share/vite-plus/js_runtime/node" -maxdepth 2 -name bin -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+if [ -n "$VP_NODE_BIN" ]; then
+  export PATH="$VP_NODE_BIN:$PATH"
+fi
+T3_TAG="${1:-$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")}"
+WORK_DIR="${T3CODE_BUILD_DIR:-$ROOT_DIR/.upstream/t3code}"
 OUT_DIR="${T3CODE_OUT_DIR:-$ROOT_DIR/dist}"
+REUSE="${T3CODE_REUSE_CHECKOUT:-0}"
 
 echo "Building T3 Code Kanban against upstream pingdotgg/t3code@${T3_TAG}..."
 
-rm -rf "$WORK_DIR"
-git clone --depth 1 --branch "$T3_TAG" https://github.com/pingdotgg/t3code.git "$WORK_DIR"
-
 PATCH_FILE="$ROOT_DIR/patches/t3code-${T3_TAG}-sidebar.patch"
 if [ ! -f "$PATCH_FILE" ]; then
-  PATCH_FILE="$ROOT_DIR/patches/t3code-v0.1.16-sidebar.patch"
+  echo "Error: patch file not found for ${T3_TAG}: $PATCH_FILE" >&2
+  echo "Available patches:" >&2
+  ls -1 "$ROOT_DIR/patches"/t3code-*-sidebar.patch >&2 || true
+  exit 1
+fi
+
+if [ "$REUSE" = "1" ] && [ -d "$WORK_DIR/.git" ]; then
+  echo "Reusing existing upstream checkout: $WORK_DIR"
+  git -C "$WORK_DIR" reset --hard HEAD >/dev/null
+  git -C "$WORK_DIR" clean -fd apps/web/src/components/kanban apps/web/src/routes/_chat.kanban.tsx >/dev/null || true
+else
+  rm -rf "$WORK_DIR"
+  mkdir -p "$(dirname "$WORK_DIR")"
+  git clone --depth 1 --branch "$T3_TAG" https://github.com/pingdotgg/t3code.git "$WORK_DIR"
 fi
 
 echo "Applying sidebar integration patch: $(basename "$PATCH_FILE")"
+git -C "$WORK_DIR" apply --check "$PATCH_FILE"
 git -C "$WORK_DIR" apply "$PATCH_FILE"
 
 echo "Copying Kanban overlay..."
 cp -R "$ROOT_DIR/overlay/." "$WORK_DIR/"
 
-echo "Installing dependencies..."
-cd "$WORK_DIR"
-COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true pnpm install --frozen-lockfile
+if [ "$REUSE" != "1" ] || [ ! -d "$WORK_DIR/node_modules" ]; then
+  echo "Installing dependencies..."
+  cd "$WORK_DIR"
+  COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true pnpm install --frozen-lockfile
+fi
 
 echo "Building web frontend..."
 cd "$WORK_DIR/apps/web"
@@ -37,5 +59,5 @@ echo ""
 echo "Build complete:"
 ls -lh "$OUT_DIR/index.html"
 echo ""
-echo "Point T3 Code -> View -> Use Custom Frontend... to:"
+echo "Load this folder via T3 Code -> View -> Use Custom Frontend...:"
 echo "  $OUT_DIR"

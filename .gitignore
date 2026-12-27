@@ -4,3 +4,4 @@ build-tmp/
 *.zip
 *.tar.gz
 node_modules/
+.upstream/

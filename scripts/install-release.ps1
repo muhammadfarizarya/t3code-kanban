@@ -4,8 +4,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$Repo = "fingerless-527/t3code-kanban"
-$FallbackTag = "v0.1.17-kanban.1"
+$Repo = "muhammadfarizarya/t3code-kanban"
+$FallbackTag = "v0.1.18-kanban.1"
 if ([string]::IsNullOrWhiteSpace($Tag)) {
   try {
     $Latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "t3code-kanban-installer" }

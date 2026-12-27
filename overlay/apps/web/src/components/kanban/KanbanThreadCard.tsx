@@ -18,8 +18,9 @@ import { cn } from "~/lib/utils";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { formatShortDateLabel, isOverdueDate } from "./KanbanDateRangePicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
-import type { KanbanCollection } from "./kanbanStorage";
+import type { KanbanCollection, KanbanTaskSchedule } from "./kanbanStorage";
 import {
   type PipelineColumnColor,
   type PipelineStageId,
@@ -143,6 +144,7 @@ export interface KanbanThreadCardProps {
   readonly collections: readonly KanbanCollection[];
   readonly tagMenuOpen: boolean;
   readonly stageBadge?: ThreadCardStageBadge | undefined;
+  readonly schedule?: KanbanTaskSchedule | undefined;
   readonly onDragStart: (e: DragEvent, item: EnrichedThread) => void;
   readonly onSelectPreview: (key: string) => void;
   readonly onOpenFull: (item: EnrichedThread) => void;
@@ -165,6 +167,7 @@ export function KanbanThreadCard({
   collections,
   tagMenuOpen,
   stageBadge,
+  schedule,
   onDragStart,
   onSelectPreview,
   onOpenFull,
@@ -503,6 +506,22 @@ export function KanbanThreadCard({
             <Badge variant="warning" size="sm" className="gap-0.5 tabular-nums">
               <PullRequestGlyph.pullRequest aria-hidden="true" className="size-2.5" />
               {item.openPrCount}
+            </Badge>
+          ) : null}
+          {schedule?.dueDate ? (
+            <Badge
+              variant={
+                isOverdueDate(
+                  schedule.dueDate,
+                  item.column === "archived" || item.column === "viewed",
+                )
+                  ? "error"
+                  : "outline"
+              }
+              size="sm"
+              className="tabular-nums font-normal"
+            >
+              {formatShortDateLabel(schedule.dueDate, lang)}
             </Badge>
           ) : null}
           {item.isWorking && runStartedAt ? (

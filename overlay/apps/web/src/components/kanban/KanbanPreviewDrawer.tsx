@@ -126,7 +126,9 @@ import {
   stageKanbanFiles,
   uploadKanbanAttachmentsForTurn,
 } from "./kanbanAttachments";
+import { KanbanDateRangePicker, isOverdueDate } from "./KanbanDateRangePicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
+import type { KanbanTaskSchedule } from "./kanbanStorage";
 import { KanbanModelPicker } from "./KanbanModelPicker";
 import {
   KanbanProjectSearchOverlay,
@@ -199,6 +201,11 @@ interface KanbanPreviewDrawerProps {
   readonly onUnsettle: () => void;
   readonly onTogglePin: () => void;
   readonly onRename: (nextTitle: string) => Promise<boolean>;
+  readonly schedule?: KanbanTaskSchedule | undefined;
+  readonly onChangeSchedule?: (next: {
+    readonly startDate?: string | undefined;
+    readonly dueDate?: string | undefined;
+  }) => void;
 }
 
 const NO_TURN_DIFFS: ReadonlyArray<never> = [];
@@ -394,6 +401,8 @@ export function KanbanPreviewDrawer({
   onUnsettle,
   onTogglePin,
   onRename,
+  schedule,
+  onChangeSchedule,
 }: KanbanPreviewDrawerProps) {
   const { environmentId, id: threadId } = item.thread;
   const threadRef = scopeThreadRef(environmentId, threadId);
@@ -1230,6 +1239,20 @@ export function KanbanPreviewDrawer({
               <span className="hidden shrink-0 rounded-md bg-muted/55 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground sm:inline-block">
                 {item.projectTitle}
               </span>
+              {onChangeSchedule ? (
+                <KanbanDateRangePicker
+                  lang={lang}
+                  compact
+                  placement="bottom"
+                  startDate={schedule?.startDate}
+                  dueDate={schedule?.dueDate}
+                  overdue={isOverdueDate(
+                    schedule?.dueDate,
+                    item.column === "archived" || item.column === "viewed",
+                  )}
+                  onChange={onChangeSchedule}
+                />
+              ) : null}
             </div>
 
             <div className="flex shrink-0 items-center gap-1">

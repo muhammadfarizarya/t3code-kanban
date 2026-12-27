@@ -28,6 +28,7 @@ import {
   stageKanbanFiles,
 } from "./kanbanAttachments";
 import { type KanbanLang, tk } from "./kanbanI18n";
+import { KanbanDateRangePicker } from "./KanbanDateRangePicker";
 import { KanbanModelPicker, loadLastKanbanModel } from "./KanbanModelPicker";
 import { KanbanPipelinePicker } from "./KanbanPipelinePicker";
 import { KanbanProjectPicker } from "./KanbanProjectPicker";
@@ -64,6 +65,8 @@ export interface NewTaskDraftPayload {
   readonly attachments: readonly KanbanStagedAttachment[];
   readonly useWorktree?: boolean | undefined;
   readonly pipeline?: KanbanTaskPipeline | null | undefined;
+  readonly startDate?: string | undefined;
+  readonly dueDate?: string | undefined;
 }
 
 interface KanbanNewTaskModalProps {
@@ -100,6 +103,8 @@ export function KanbanNewTaskModal({
   const [useWorktree, setUseWorktree] = useState(false);
   const [usePipeline, setUsePipeline] = useState(false);
   const [pipelineDirect, setPipelineDirect] = useState(false);
+  const [startDate, setStartDate] = useState<string | undefined>(undefined);
+  const [dueDate, setDueDate] = useState<string | undefined>(undefined);
   const [pipelineStages, setPipelineStages] = useState<Record<PipelineStageId, PipelineStageConfig>>(
     () => {
       const base = pipelineDefaults ?? createDefaultPipelineDefaults();
@@ -139,7 +144,7 @@ export function KanbanNewTaskModal({
       if (event.defaultPrevented) return;
       if (
         document.querySelector(
-          "[data-model-picker-content], [data-model-picker-option-menu], [data-bot-picker-content], [data-project-picker-content]",
+          "[data-model-picker-content], [data-model-picker-option-menu], [data-bot-picker-content], [data-project-picker-content], [data-date-picker-content]",
         )
       ) {
         return;
@@ -199,6 +204,8 @@ export function KanbanNewTaskModal({
     modelSelection: usePipeline ? pipelineStages.plan.modelSelection ?? modelSelection : modelSelection,
     attachments,
     useWorktree,
+    ...(startDate ? { startDate } : {}),
+    ...(dueDate ? { dueDate } : {}),
     pipeline: usePipeline
       ? buildPipelineFromDefaults(
           { columns: activeColumns, stages: pipelineStages },
@@ -456,6 +463,17 @@ export function KanbanNewTaskModal({
               <ZapIcon aria-hidden="true" className="size-3" />
               <span>{tk(lang, "Direct", "Direct")}</span>
             </button>
+
+            <KanbanDateRangePicker
+              lang={lang}
+              startDate={startDate}
+              dueDate={dueDate}
+              placement="top"
+              onChange={(next) => {
+                setStartDate(next.startDate);
+                setDueDate(next.dueDate);
+              }}
+            />
           </div>
 
           {usePipeline ? (

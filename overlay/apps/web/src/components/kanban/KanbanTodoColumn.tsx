@@ -19,6 +19,11 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { getQueuedTodoAttachmentCount } from "./kanbanAttachments";
+import {
+  KanbanDateRangePicker,
+  formatShortDateLabel,
+  isOverdueDate,
+} from "./KanbanDateRangePicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
 import type { KanbanPriority, KanbanTodoItem, TodoColumnFilter } from "./kanbanStorage";
@@ -43,6 +48,8 @@ export interface KanbanTodoEditPatch {
   readonly priority: KanbanPriority;
   readonly useWorktree: boolean;
   readonly direct?: boolean | undefined;
+  readonly startDate?: string | undefined;
+  readonly dueDate?: string | undefined;
 }
 
 export interface KanbanTodoColumnProps {
@@ -94,6 +101,8 @@ export function KanbanTodoColumn({
   const [draftPriority, setDraftPriority] = useState<KanbanPriority>("normal");
   const [draftWorktree, setDraftWorktree] = useState(false);
   const [draftDirect, setDraftDirect] = useState(false);
+  const [draftStartDate, setDraftStartDate] = useState<string | undefined>(undefined);
+  const [draftDueDate, setDraftDueDate] = useState<string | undefined>(undefined);
 
   const startEdit = (todo: KanbanTodoItem) => {
     setEditingId(todo.id);
@@ -102,6 +111,8 @@ export function KanbanTodoColumn({
     setDraftPriority(todo.priority);
     setDraftWorktree(todo.useWorktree === true);
     setDraftDirect(todo.pipeline?.direct === true);
+    setDraftStartDate(todo.startDate);
+    setDraftDueDate(todo.dueDate);
   };
 
   const cancelEdit = () => {
@@ -117,6 +128,8 @@ export function KanbanTodoColumn({
       priority: draftPriority,
       useWorktree: draftWorktree,
       direct: draftDirect,
+      startDate: draftStartDate,
+      dueDate: draftDueDate,
     });
     setEditingId(null);
   };
@@ -286,6 +299,17 @@ export function KanbanTodoColumn({
                       <ZapIcon aria-hidden="true" className="size-2.5" />
                       {tk(lang, "Direct", "Direct")}
                     </button>
+                    <KanbanDateRangePicker
+                      lang={lang}
+                      compact
+                      startDate={draftStartDate}
+                      dueDate={draftDueDate}
+                      placement="bottom"
+                      onChange={(next) => {
+                        setDraftStartDate(next.startDate);
+                        setDraftDueDate(next.dueDate);
+                      }}
+                    />
                   </div>
                   <div className="flex items-center gap-1">
                     <Button size="xs" variant="ghost" onClick={cancelEdit}>
@@ -367,6 +391,15 @@ export function KanbanTodoColumn({
                     {todo.pipeline?.direct ? (
                       <Badge variant="success" size="sm">
                         {tk(lang, "Direct", "Direct")}
+                      </Badge>
+                    ) : null}
+                    {todo.dueDate ? (
+                      <Badge
+                        variant={isOverdueDate(todo.dueDate, false) ? "error" : "outline"}
+                        size="sm"
+                        className="tabular-nums font-normal"
+                      >
+                        {formatShortDateLabel(todo.dueDate, lang)}
                       </Badge>
                     ) : null}
                     {modelTag ? (

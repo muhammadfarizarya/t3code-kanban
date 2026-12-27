@@ -11,6 +11,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { projectEnvironment } from "../../state/projects";
 import {
   type KanbanCollection,
+  type KanbanTaskSchedule,
   type KanbanTodoItem,
   nowIsoString,
 } from "./kanbanStorage";
@@ -45,6 +46,7 @@ export interface KanbanBacklogFile {
   readonly collections: readonly KanbanCollection[];
   readonly pipelineDefaults?: PipelineDefaults | undefined;
   readonly threadPipelines?: Readonly<Record<string, KanbanTaskPipeline>> | undefined;
+  readonly threadSchedules?: Readonly<Record<string, KanbanTaskSchedule>> | undefined;
 }
 
 export interface BacklogSyncSnapshot {
@@ -52,6 +54,7 @@ export interface BacklogSyncSnapshot {
   readonly collections: readonly KanbanCollection[];
   readonly pipelineDefaults?: PipelineDefaults | undefined;
   readonly threadPipelines: Readonly<Record<string, KanbanTaskPipeline>>;
+  readonly threadSchedules: Readonly<Record<string, KanbanTaskSchedule>>;
   readonly revision: string | null;
   readonly syncedAt: string;
 }
@@ -137,6 +140,32 @@ export function mergeThreadPipelines(
   return merged;
 }
 
+export function mergeThreadSchedules(
+  local: Readonly<Record<string, KanbanTaskSchedule>>,
+  remote: Readonly<Record<string, KanbanTaskSchedule>> | undefined,
+): Record<string, KanbanTaskSchedule> {
+  const merged: Record<string, KanbanTaskSchedule> = {};
+  if (remote) {
+    for (const [key, value] of Object.entries(remote)) {
+      if (value && typeof value === "object") merged[key] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(local)) {
+    if (!value || typeof value !== "object") continue;
+    const existing = merged[key];
+    if (!existing) {
+      merged[key] = value;
+      continue;
+    }
+    const localMs = value.updatedAt ? Date.parse(value.updatedAt) : 0;
+    const remoteMs = existing.updatedAt ? Date.parse(existing.updatedAt) : 0;
+    if ((Number.isFinite(localMs) ? localMs : 0) >= (Number.isFinite(remoteMs) ? remoteMs : 0)) {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
 export function mergePipelineDefaults(
   local: PipelineDefaults | undefined,
   remote: PipelineDefaults | undefined,
@@ -170,6 +199,10 @@ export function parseBacklogFile(raw: string): KanbanBacklogFile | null {
       record.threadPipelines && typeof record.threadPipelines === "object"
         ? record.threadPipelines
         : undefined;
+    const threadSchedules =
+      record.threadSchedules && typeof record.threadSchedules === "object"
+        ? record.threadSchedules
+        : undefined;
     return {
       version: 1,
       updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : nowIsoString(),
@@ -177,6 +210,7 @@ export function parseBacklogFile(raw: string): KanbanBacklogFile | null {
       collections,
       ...(pipelineDefaults ? { pipelineDefaults } : {}),
       ...(threadPipelines ? { threadPipelines } : {}),
+      ...(threadSchedules ? { threadSchedules } : {}),
     };
   } catch {
     return null;
@@ -188,6 +222,7 @@ export function serializeBacklogFile(
   collections: readonly KanbanCollection[],
   pipelineDefaults?: PipelineDefaults,
   threadPipelines?: Readonly<Record<string, KanbanTaskPipeline>>,
+  threadSchedules?: Readonly<Record<string, KanbanTaskSchedule>>,
 ): string {
   const payload: KanbanBacklogFile = {
     version: 1,
@@ -196,6 +231,7 @@ export function serializeBacklogFile(
     collections,
     ...(pipelineDefaults ? { pipelineDefaults } : {}),
     ...(threadPipelines && Object.keys(threadPipelines).length > 0 ? { threadPipelines } : {}),
+    ...(threadSchedules && Object.keys(threadSchedules).length > 0 ? { threadSchedules } : {}),
   };
   return `${JSON.stringify(payload, null, 2)}\n`;
 }
@@ -285,6 +321,7 @@ export async function syncKanbanBacklog(input: {
   readonly localCollections: readonly KanbanCollection[];
   readonly localPipelineDefaults?: PipelineDefaults | undefined;
   readonly localThreadPipelines?: Readonly<Record<string, KanbanTaskPipeline>> | undefined;
+  readonly localThreadSchedules?: Readonly<Record<string, KanbanTaskSchedule>> | undefined;
   readonly writeIfChanged?: boolean;
 }): Promise<BacklogSyncSnapshot> {
   const {
@@ -293,6 +330,7 @@ export async function syncKanbanBacklog(input: {
     localCollections,
     localPipelineDefaults,
     localThreadPipelines = {},
+    localThreadSchedules = {},
     writeIfChanged = true,
   } = input;
 
@@ -308,12 +346,17 @@ export async function syncKanbanBacklog(input: {
       localThreadPipelines,
       remote.data.threadPipelines,
     );
+    const mergedThreadSchedules = mergeThreadSchedules(
+      localThreadSchedules,
+      remote.data.threadSchedules,
+    );
 
     const nextContents = serializeBacklogFile(
       mergedTodos,
       mergedCollections,
       mergedPipelineDefaults,
       mergedThreadPipelines,
+      mergedThreadSchedules,
     );
     const nextRevision = fileContentRevision(nextContents);
 
@@ -323,7 +366,8 @@ export async function syncKanbanBacklog(input: {
       JSON.stringify(remote.data.collections) === JSON.stringify(mergedCollections) &&
       JSON.stringify(remote.data.pipelineDefaults ?? null) ===
         JSON.stringify(mergedPipelineDefaults ?? null) &&
-      JSON.stringify(remote.data.threadPipelines ?? {}) === JSON.stringify(mergedThreadPipelines);
+      JSON.stringify(remote.data.threadPipelines ?? {}) === JSON.stringify(mergedThreadPipelines) &&
+      JSON.stringify(remote.data.threadSchedules ?? {}) === JSON.stringify(mergedThreadSchedules);
 
     if (!writeIfChanged || remoteMatchesMerged) {
       return {
@@ -331,6 +375,7 @@ export async function syncKanbanBacklog(input: {
         collections: mergedCollections,
         ...(mergedPipelineDefaults ? { pipelineDefaults: mergedPipelineDefaults } : {}),
         threadPipelines: mergedThreadPipelines,
+        threadSchedules: mergedThreadSchedules,
         revision: remote.revision,
         syncedAt: nowIsoString(),
       };
@@ -357,6 +402,7 @@ export async function syncKanbanBacklog(input: {
         collections: mergedCollections,
         ...(mergedPipelineDefaults ? { pipelineDefaults: mergedPipelineDefaults } : {}),
         threadPipelines: mergedThreadPipelines,
+        threadSchedules: mergedThreadSchedules,
         revision: nextRevision,
         syncedAt: nowIsoString(),
       };
@@ -377,12 +423,14 @@ export function downloadBacklogJson(
   collections: readonly KanbanCollection[],
   pipelineDefaults?: PipelineDefaults,
   threadPipelines?: Readonly<Record<string, KanbanTaskPipeline>>,
+  threadSchedules?: Readonly<Record<string, KanbanTaskSchedule>>,
 ): void {
   const contents = serializeBacklogFile(
     visibleTodos(todos),
     visibleCollections(collections),
     pipelineDefaults,
     threadPipelines,
+    threadSchedules,
   );
   const blob = new Blob([contents], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);

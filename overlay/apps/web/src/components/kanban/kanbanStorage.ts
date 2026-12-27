@@ -8,7 +8,7 @@ import {
   normalizePipelineDefaults,
 } from "./kanbanThreebot";
 
-export type KanbanViewMode = "board" | "pipeline" | "projects" | "list";
+export type KanbanViewMode = "board" | "pipeline" | "projects" | "list" | "gantt";
 export type KanbanScopeFilter = "all" | "human" | "auto";
 export type KanbanPriority = "high" | "normal" | "low";
 export type CollectionStatus = "planned" | "in_progress" | "review" | "done";
@@ -27,6 +27,8 @@ export interface KanbanTodoItem {
   readonly modelSelection?: ModelSelection | null;
   readonly useWorktree?: boolean | undefined;
   readonly pipeline?: KanbanTaskPipeline | null | undefined;
+  readonly startDate?: string | undefined;
+  readonly dueDate?: string | undefined;
   readonly createdAt: string;
   readonly updatedAt?: string | undefined;
   readonly deletedAt?: string | undefined;
@@ -59,10 +61,17 @@ export interface KanbanPrefs {
   readonly backlogSyncDisabled?: boolean;
 }
 
+export interface KanbanTaskSchedule {
+  readonly startDate?: string | undefined;
+  readonly dueDate?: string | undefined;
+  readonly updatedAt: string;
+}
+
 const TODOS_KEY = "t3code:kanban:todos:v1";
 const COLLECTIONS_KEY = "t3code:kanban:collections:v1";
 const PREFS_KEY = "t3code:kanban:prefs:v2";
 const PIPELINE_DEFAULTS_KEY = "t3code:kanban:pipeline-defaults:v1";
+const THREAD_SCHEDULES_KEY = "t3code:kanban:thread-schedules:v1";
 const THREAD_PIPELINES_KEY = "t3code:kanban:thread-pipelines:v1";
 
 export const DEFAULT_PREFS: KanbanPrefs = {
@@ -95,7 +104,17 @@ export function loadKanbanTodos(): readonly KanbanTodoItem[] {
     const raw = localStorage.getItem(TODOS_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as KanbanTodoItem[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as KanbanTodoItem[]).map((item) => {
+      const startDate = healIsoDateString(item.startDate);
+      const dueDate = healIsoDateString(item.dueDate);
+      if (startDate === item.startDate && dueDate === item.dueDate) return item;
+      return {
+        ...item,
+        ...(startDate ? { startDate } : { startDate: undefined }),
+        ...(dueDate ? { dueDate } : { dueDate: undefined }),
+      };
+    });
   } catch {
     return [];
   }
@@ -258,6 +277,47 @@ export function subscribeKanbanPreviewRequest(
   };
   window.addEventListener(KANBAN_OPEN_PREVIEW_EVENT, onEvent);
   return () => window.removeEventListener(KANBAN_OPEN_PREVIEW_EVENT, onEvent);
+}
+
+function healIsoDateString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return undefined;
+  const year = Number(match[1]);
+  const fixedYear = year >= 0 && year < 100 ? year + 2000 : year;
+  return `${String(fixedYear).padStart(4, "0")}-${match[2]}-${match[3]}`;
+}
+
+export function loadThreadSchedules(): Record<string, KanbanTaskSchedule> {
+  try {
+    const raw = localStorage.getItem(THREAD_SCHEDULES_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, KanbanTaskSchedule> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!v || typeof v !== "object") continue;
+      const rec = v as Partial<KanbanTaskSchedule>;
+      const startDate = healIsoDateString(rec.startDate);
+      const dueDate = healIsoDateString(rec.dueDate);
+      out[k] = {
+        ...(startDate ? { startDate } : {}),
+        ...(dueDate ? { dueDate } : {}),
+        updatedAt: typeof rec.updatedAt === "string" ? rec.updatedAt : nowIsoString(),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveThreadSchedules(map: Readonly<Record<string, KanbanTaskSchedule>>): void {
+  try {
+    localStorage.setItem(THREAD_SCHEDULES_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 const KANBAN_LANG_EVENT = "t3:kanban-lang-change";

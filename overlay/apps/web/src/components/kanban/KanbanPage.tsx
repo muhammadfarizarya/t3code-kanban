@@ -1,4 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- community kanban frontend */
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import {
   scopeThreadRef,
   scopedThreadKey,
@@ -11,6 +13,7 @@ import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -30,10 +33,12 @@ import {
   resolveProjectDefaultProviderModelSelection,
 } from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { useEnvironments } from "../../state/environments";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../../types";
@@ -72,12 +77,18 @@ import {
 } from "./kanbanBacklogSync";
 import { loadLastKanbanModel } from "./KanbanModelPicker";
 import { KanbanColumnPromptModal } from "./KanbanColumnPromptModal";
+import type { ScopedScheduledTask } from "./kanbanCron";
 import { KanbanEditTodoModal } from "./KanbanEditTodoModal";
 import { KanbanNewTaskModal, type NewTaskDraftPayload } from "./KanbanNewTaskModal";
 import { KanbanPipelineColumnsModal } from "./KanbanPipelineColumnsModal";
 import { KanbanPipelineView, type PipelineColumnId } from "./KanbanPipelineView";
 import { KanbanGanttView } from "./KanbanGanttView";
 import { KanbanPreviewDrawer } from "./KanbanPreviewDrawer";
+import { KanbanScheduledColumn } from "./KanbanScheduledColumn";
+import {
+  KanbanScheduledTasksModal,
+  type ScheduledTaskDraftSeed,
+} from "./KanbanScheduledTasksModal";
 import { KanbanThreadCard, type ThreadCardStageBadge } from "./KanbanThreadCard";
 import {
   type KanbanTaskPipeline,
@@ -138,6 +149,11 @@ import {
   shortenHost,
 } from "./kanbanTypes";
 
+const scheduledTasksListAtom = environmentAtomList(
+  "kanban-scheduled-tasks-list",
+  (environmentId) => serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+);
+
 export function KanbanPage() {
   const navigate = useNavigate();
   const { environments } = useEnvironments();
@@ -157,6 +173,18 @@ export function KanbanPage() {
   const visitThreadCommand = useOrchestrationCommand(threadEnvironment.visit);
   const markThreadUnreadCommand = useOrchestrationCommand(threadEnvironment.markUnread);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata);
+  const upsertScheduledTaskCommand = useAtomCommand(serverEnvironment.upsertScheduledTask, {
+    reportFailure: false,
+  });
+  const setScheduledTaskEnabledCommand = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
+    reportFailure: false,
+  });
+  const deleteScheduledTaskCommand = useAtomCommand(serverEnvironment.deleteScheduledTask, {
+    reportFailure: false,
+  });
+  const runScheduledTaskNowCommand = useAtomCommand(serverEnvironment.runScheduledTaskNow, {
+    reportFailure: false,
+  });
 
   const [prefs, setPrefs] = useState<KanbanPrefs>(loadKanbanPrefs);
   const lang = useKanbanLang(prefs.lang);
@@ -197,6 +225,9 @@ export function KanbanPage() {
 
   const [addingTodo, setAddingTodo] = useState(false);
   const [editingTodoId, setEditingTodoId] = useState<string | null>(null);
+  const [managingScheduledTasks, setManagingScheduledTasks] = useState(false);
+  const [editingScheduledTaskKey, setEditingScheduledTaskKey] = useState<string | null>(null);
+  const [scheduledDraftSeed, setScheduledDraftSeed] = useState<ScheduledTaskDraftSeed | null>(null);
 
   const [addingCollection, setAddingCollection] = useState(false);
   const [col4Mode, setCol4Mode] = useState<"viewed" | "archived">("viewed");
@@ -226,6 +257,7 @@ export function KanbanPage() {
         event.altKey ||
         addingTodo ||
         editingTodoId !== null ||
+        managingScheduledTasks ||
         previewKey !== null ||
         editingThreadKey !== null ||
         addingCollection ||
@@ -249,6 +281,7 @@ export function KanbanPage() {
   }, [
     addingTodo,
     editingTodoId,
+    managingScheduledTasks,
     previewKey,
     editingThreadKey,
     addingCollection,
@@ -511,6 +544,125 @@ export function KanbanPage() {
   const findThreebotBot = (slug: string | null | undefined): ThreebotBotProfile | null => {
     if (!slug) return null;
     return threebotBots.find((b) => b.slug === slug) ?? null;
+  };
+
+  const connectedEnvIds = environments
+    .filter((env) => env.connection.phase === "connected")
+    .map((env) => env.environmentId);
+  const scheduledTaskQueries = useAtomValue(
+    scheduledTasksListAtom(environmentIdsKey(connectedEnvIds)),
+  );
+  const scopedScheduledTasks: readonly ScopedScheduledTask[] = (() => {
+    const out: ScopedScheduledTask[] = [];
+    for (let i = 0; i < connectedEnvIds.length; i += 1) {
+      const envId = connectedEnvIds[i]!;
+      const query = scheduledTaskQueries[i];
+      if (!query) continue;
+      const data = AsyncResult.getOrElse(query, () => null);
+      if (!data) continue;
+      const env = environments.find((e) => e.environmentId === envId);
+      const hostLabel = env?.label ?? envId;
+      for (const task of data.tasks) {
+        const proj = projects.find(
+          (p) => p.environmentId === envId && p.id === task.projectId,
+        );
+        const projectTitle = proj?.title ?? task.projectId;
+        out.push({
+          key: `${envId}:${task.id}`,
+          environmentId: envId,
+          hostLabel,
+          shortHost: shortenHost(hostLabel),
+          projectTitle,
+          projectColor: hashColor(projectTitle),
+          task,
+          timeZone: data.timeZone,
+        });
+      }
+    }
+    return out.sort((a, b) => {
+      if (a.task.enabled !== b.task.enabled) return a.task.enabled ? -1 : 1;
+      return a.task.title.localeCompare(b.task.title);
+    });
+  })();
+
+  const handleOpenScheduledModal = (opts?: {
+    readonly editKey?: string | null;
+    readonly seed?: ScheduledTaskDraftSeed | null;
+  }) => {
+    setEditingScheduledTaskKey(opts?.editKey ?? null);
+    setScheduledDraftSeed(opts?.seed ?? null);
+    setManagingScheduledTasks(true);
+  };
+
+  const handleUpsertScheduledTask = async (
+    environmentId: EnvironmentId,
+    input: ScheduledTaskUpsertInput,
+  ): Promise<boolean> => {
+    const res = await upsertScheduledTaskCommand({ environmentId, input });
+    if (res._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Gagal menyimpan jadwal", "Could not save scheduled task"),
+      });
+      return false;
+    }
+    toastManager.add({
+      type: "success",
+      title: tk(lang, `Jadwal disimpan: ${input.title}`, `Schedule saved: ${input.title}`),
+    });
+    return true;
+  };
+
+  const handleSetScheduledTaskEnabled = async (
+    item: ScopedScheduledTask,
+    enabled: boolean,
+  ) => {
+    const res = await setScheduledTaskEnabledCommand({
+      environmentId: item.environmentId,
+      input: { id: item.task.id, enabled },
+    });
+    if (res._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Gagal mengubah status jadwal", "Could not toggle scheduled task"),
+      });
+    }
+  };
+
+  const handleRunScheduledTaskNow = async (item: ScopedScheduledTask) => {
+    const res = await runScheduledTaskNowCommand({
+      environmentId: item.environmentId,
+      input: { id: item.task.id },
+    });
+    if (res._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Gagal menjalankan jadwal", "Could not run scheduled task"),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: tk(lang, `Dijalankan: ${item.task.title}`, `Triggered: ${item.task.title}`),
+    });
+  };
+
+  const handleDeleteScheduledTask = async (item: ScopedScheduledTask) => {
+    const res = await deleteScheduledTaskCommand({
+      environmentId: item.environmentId,
+      input: { id: item.task.id },
+    });
+    if (res._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Gagal menghapus jadwal", "Could not delete scheduled task"),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: tk(lang, `Jadwal dihapus: ${item.task.title}`, `Deleted: ${item.task.title}`),
+    });
   };
 
   const projectMap = new Map<
@@ -2007,6 +2159,8 @@ export function KanbanPage() {
         onDeleteCollection={handleDeleteCollection}
         onOpenNewTask={() => setAddingTodo(true)}
         todoCollapsedCount={todoCounts.all}
+        scheduledTasks={scopedScheduledTasks}
+        onOpenScheduledTasks={() => handleOpenScheduledModal()}
         syncAnchors={syncAnchors}
         syncPhase={syncPhase}
         lastSyncedAt={lastSyncedAt}
@@ -2039,11 +2193,26 @@ export function KanbanPage() {
               "grid min-h-0 min-w-0 flex-1 gap-4 overflow-x-auto p-4",
               prefs.focusMode
                 ? "grid-cols-1 md:grid-cols-2"
-                : prefs.showTodoColumn
-                  ? "grid-cols-[repeat(4,minmax(18rem,1fr))]"
-                  : "grid-cols-[repeat(3,minmax(18rem,1fr))]",
+                : prefs.showTodoColumn && prefs.showScheduledColumn
+                  ? "grid-cols-[repeat(5,minmax(18rem,1fr))]"
+                  : prefs.showTodoColumn || prefs.showScheduledColumn
+                    ? "grid-cols-[repeat(4,minmax(18rem,1fr))]"
+                    : "grid-cols-[repeat(3,minmax(18rem,1fr))]",
             )}
           >
+            {/* Optional Scheduled column (default minimized) */}
+            {!prefs.focusMode && prefs.showScheduledColumn ? (
+              <KanbanScheduledColumn
+                lang={lang}
+                tasks={scopedScheduledTasks}
+                onCollapse={() => updatePrefs({ showScheduledColumn: false })}
+                onAddNew={() => handleOpenScheduledModal()}
+                onEdit={(item) => handleOpenScheduledModal({ editKey: item.key })}
+                onRunNow={(item) => void handleRunScheduledTaskNow(item)}
+                onToggleEnabled={(item, enabled) => void handleSetScheduledTaskEnabled(item, enabled)}
+              />
+            ) : null}
+
             {/* Column 1: Todo queue */}
             {!prefs.focusMode && prefs.showTodoColumn ? (
               <KanbanTodoColumn
@@ -2238,6 +2407,21 @@ export function KanbanPage() {
             threebotSkills={allThreebotSkills}
             showTodoColumn={prefs.showTodoColumn}
             onCollapseTodo={() => updatePrefs({ showTodoColumn: false })}
+            scheduledColumn={
+              prefs.showScheduledColumn ? (
+                <KanbanScheduledColumn
+                  lang={lang}
+                  tasks={scopedScheduledTasks}
+                  onCollapse={() => updatePrefs({ showScheduledColumn: false })}
+                  onAddNew={() => handleOpenScheduledModal()}
+                  onEdit={(item) => handleOpenScheduledModal({ editKey: item.key })}
+                  onRunNow={(item) => void handleRunScheduledTaskNow(item)}
+                  onToggleEnabled={(item, enabled) =>
+                    void handleSetScheduledTaskEnabled(item, enabled)
+                  }
+                />
+              ) : undefined
+            }
             stageItems={pipelineStageItems}
             doneItems={pipelineDoneItems}
             dragOverCol={pipelineDragOverCol}
@@ -2279,6 +2463,8 @@ export function KanbanPage() {
             onSelectThread={selectThreadPreview}
             onEditTodo={(todo) => setEditingTodoId(todo.id)}
             onLaunchTodo={(todo) => void handleLaunchTodo(todo)}
+            scheduledTasks={scopedScheduledTasks}
+            onEditScheduledTask={(item) => handleOpenScheduledModal({ editKey: item.key })}
           />
         ) : (
           <KanbanListView
@@ -2326,6 +2512,18 @@ export function KanbanPage() {
             onClose={() => setAddingTodo(false)}
             onQueueTask={handleQueueNewTask}
             onLaunchNow={(payload) => void handleLaunchNewTaskNow(payload)}
+            onScheduleTask={(payload) => {
+              setAddingTodo(false);
+              handleOpenScheduledModal({
+                seed: {
+                  title: payload.title,
+                  prompt: payload.prompt,
+                  projectKey: payload.projectKey,
+                  modelSelection: payload.modelSelection,
+                  useWorktree: payload.useWorktree,
+                },
+              });
+            }}
           />
         ) : previewItem ? (
           <KanbanPreviewDrawer
@@ -2395,10 +2593,52 @@ export function KanbanPage() {
               onSave={handleUpdateTodo}
               onDelete={handleDeleteTodo}
               onLaunch={(todo) => void handleLaunchTodo(todo)}
+              onSchedule={(todo) => {
+                setEditingTodoId(null);
+                handleOpenScheduledModal({
+                  seed: {
+                    title: todo.title,
+                    prompt: todo.prompt,
+                    projectKey: `${todo.environmentId}:${todo.projectId}`,
+                    modelSelection: todo.modelSelection,
+                    useWorktree: todo.useWorktree,
+                  },
+                });
+              }}
               onClose={() => setEditingTodoId(null)}
             />
           );
         })() : null}
+
+        {managingScheduledTasks ? (
+          <KanbanScheduledTasksModal
+            lang={lang}
+            tasks={scopedScheduledTasks}
+            projectOptions={activeProjects.map((p) => ({
+              key: p.key,
+              environmentId: p.project.environmentId,
+              projectId: p.project.id,
+              projectTitle: p.project.title,
+              workspaceRoot: p.project.workspaceRoot ?? null,
+              shortHost: shortenHost(p.hostLabel),
+              label: `${p.project.title} (${shortenHost(p.hostLabel)})`,
+            }))}
+            defaultProjectKey={defaultNewTaskProjectKey}
+            threebotSkills={allThreebotSkills}
+            initialEditTaskKey={editingScheduledTaskKey}
+            initialDraft={scheduledDraftSeed}
+            onUpsert={handleUpsertScheduledTask}
+            onSetEnabled={handleSetScheduledTaskEnabled}
+            onRunNow={handleRunScheduledTaskNow}
+            onDelete={handleDeleteScheduledTask}
+            onOpenFullSettings={() => void navigate({ to: "/settings/scheduled-tasks" })}
+            onClose={() => {
+              setManagingScheduledTasks(false);
+              setEditingScheduledTaskKey(null);
+              setScheduledDraftSeed(null);
+            }}
+          />
+        ) : null}
 
         {managingPipelineColumns ? (
           <KanbanPipelineColumnsModal

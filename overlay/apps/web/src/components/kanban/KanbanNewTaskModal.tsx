@@ -2,6 +2,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  CalendarClockIcon,
   GitBranchIcon,
   ListPlusIcon,
   SendHorizontalIcon,
@@ -79,6 +80,7 @@ interface KanbanNewTaskModalProps {
   readonly onClose: () => void;
   readonly onQueueTask: (payload: NewTaskDraftPayload) => void;
   readonly onLaunchNow: (payload: NewTaskDraftPayload) => void;
+  readonly onScheduleTask?: (payload: NewTaskDraftPayload) => void;
 }
 
 export function KanbanNewTaskModal({
@@ -91,6 +93,7 @@ export function KanbanNewTaskModal({
   onClose,
   onQueueTask,
   onLaunchNow,
+  onScheduleTask,
 }: KanbanNewTaskModalProps) {
   const initialProjectKey = defaultProjectKey || projectOptions[0]?.key || "";
   const initialEnvId =
@@ -517,6 +520,21 @@ export function KanbanNewTaskModal({
           </div>
 
           <div className="flex items-center gap-2">
+            {onScheduleTask ? (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canSubmit}
+                onClick={() => {
+                  if (!canSubmit) return;
+                  handedOffRef.current = true;
+                  onScheduleTask(buildPayload());
+                }}
+              >
+                <CalendarClockIcon aria-hidden="true" className="size-3.5" />
+                <span>{tk(lang, "Jadwalkan", "Schedule")}</span>
+              </Button>
+            ) : null}
             <Button size="xs" variant="outline" disabled={!canSubmit} onClick={handleLaunch}>
               <SendHorizontalIcon aria-hidden="true" className="size-3.5" />
               <span>{tk(lang, "Jalankan", "Launch now")}</span>

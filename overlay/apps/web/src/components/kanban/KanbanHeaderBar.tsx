@@ -42,6 +42,8 @@ import {
 } from "./kanbanUiClasses";
 import type { BacklogSyncAnchor, BacklogSyncPhase } from "./kanbanBacklogSync";
 import { KanbanProjectPicker, type KanbanProjectPickerOption } from "./KanbanProjectPicker";
+import { KanbanScheduledTasksButton } from "./KanbanScheduledTasksButton";
+import type { ScopedScheduledTask } from "./kanbanCron";
 import { KanbanSyncButton } from "./KanbanSyncButton";
 import { KanbanUpdateBadge } from "./KanbanUpdateBadge";
 import { KanbanUsageButton } from "./KanbanUsageButton";
@@ -78,6 +80,8 @@ export interface KanbanHeaderBarProps {
   readonly onDeleteCollection: (id: string) => void;
   readonly onOpenNewTask: () => void;
   readonly todoCollapsedCount: number;
+  readonly scheduledTasks?: readonly ScopedScheduledTask[];
+  readonly onOpenScheduledTasks?: () => void;
   readonly syncAnchors: readonly BacklogSyncAnchor[];
   readonly syncPhase: BacklogSyncPhase;
   readonly lastSyncedAt: string | null;
@@ -110,6 +114,8 @@ export function KanbanHeaderBar({
   onDeleteCollection,
   onOpenNewTask,
   todoCollapsedCount,
+  scheduledTasks = [],
+  onOpenScheduledTasks,
   syncAnchors,
   syncPhase,
   lastSyncedAt,
@@ -185,6 +191,14 @@ export function KanbanHeaderBar({
           />
 
           <KanbanUsageButton lang={lang} />
+
+          {onOpenScheduledTasks ? (
+            <KanbanScheduledTasksButton
+              lang={lang}
+              tasks={scheduledTasks}
+              onClick={onOpenScheduledTasks}
+            />
+          ) : null}
 
           <Tooltip>
             <TooltipTrigger
@@ -495,6 +509,25 @@ export function KanbanHeaderBar({
               {todoCollapsedCount > 0
                 ? tk(lang, `Todo (${todoCollapsedCount})`, `Todo (${todoCollapsedCount})`)
                 : tk(lang, "Tampilkan Todo", "Show Todo")}
+            </Button>
+          ) : null}
+
+          {(prefs.view === "board" || prefs.view === "pipeline") &&
+          !focusMode &&
+          !prefs.showScheduledColumn ? (
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => updatePrefs({ showScheduledColumn: true })}
+            >
+              <PanelLeftOpenIcon aria-hidden="true" className="size-3" />
+              {scheduledTasks.length > 0
+                ? tk(
+                    lang,
+                    `Terjadwal (${scheduledTasks.filter((s) => s.task.enabled).length})`,
+                    `Scheduled (${scheduledTasks.filter((s) => s.task.enabled).length})`,
+                  )
+                : tk(lang, "Terjadwal", "Scheduled")}
             </Button>
           ) : null}
         </div>

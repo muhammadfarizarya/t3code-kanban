@@ -59,6 +59,7 @@ export interface KanbanPipelineViewProps {
   readonly threebotSkills?: readonly ThreebotBotSkill[];
   readonly showTodoColumn: boolean;
   readonly onCollapseTodo: () => void;
+  readonly scheduledColumn?: ReactNode;
   readonly stageItems: Readonly<Record<PipelineStageId, readonly EnrichedThread[]>>;
   readonly doneItems: readonly EnrichedThread[];
   readonly dragOverCol: PipelineColumnId | null;
@@ -316,6 +317,7 @@ export function KanbanPipelineView({
   threebotSkills = [],
   showTodoColumn,
   onCollapseTodo,
+  scheduledColumn,
   stageItems,
   doneItems,
   dragOverCol,
@@ -330,7 +332,8 @@ export function KanbanPipelineView({
 }: KanbanPipelineViewProps) {
   const [doneMode, setDoneMode] = useState<"done" | "archived">("done");
   const visibleStageColumns = getOrderedStageColumns(pipelineDefaults, { visibleOnly: true });
-  const totalTrackCount = visibleStageColumns.length + (showTodoColumn ? 1 : 0) + 1;
+  const totalTrackCount =
+    visibleStageColumns.length + (showTodoColumn ? 1 : 0) + (scheduledColumn ? 1 : 0) + 1;
   const doneOnlyItems = doneItems.filter((item) => item.column !== "archived");
   const archivedOnlyItems = doneItems.filter((item) => item.column === "archived");
   const displayedDoneItems = doneMode === "done" ? doneOnlyItems : archivedOnlyItems;
@@ -340,6 +343,9 @@ export function KanbanPipelineView({
       className="grid min-h-0 flex-1 gap-4 overflow-x-auto overflow-y-hidden p-4"
       style={{ gridTemplateColumns: `repeat(${totalTrackCount}, minmax(18.5rem, 1fr))` }}
     >
+      {/* Optional Scheduled Column (default minimized) */}
+      {scheduledColumn ?? null}
+
       {/* Column 1: Todo */}
       {showTodoColumn ? (
         <KanbanTodoColumn

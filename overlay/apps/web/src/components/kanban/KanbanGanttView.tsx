@@ -1,4 +1,5 @@
 import {
+  CalendarClockIcon,
   CalendarIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -22,6 +23,12 @@ import {
   parseIsoDateLocal,
   todayIsoDate,
 } from "./KanbanDateRangePicker";
+import {
+  type ScopedScheduledTask,
+  formatScheduledDateTime,
+  formatScheduledTaskSummary,
+  projectScheduledOccurrences,
+} from "./kanbanCron";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import type { KanbanTaskSchedule, KanbanTodoItem } from "./kanbanStorage";
 import type { EnrichedThread } from "./kanbanTypes";
@@ -141,6 +148,8 @@ export interface KanbanGanttViewProps {
   readonly onSelectThread: (threadKey: string) => void;
   readonly onEditTodo: (todo: KanbanTodoItem) => void;
   readonly onLaunchTodo: (todo: KanbanTodoItem) => void;
+  readonly scheduledTasks?: readonly ScopedScheduledTask[];
+  readonly onEditScheduledTask?: (item: ScopedScheduledTask) => void;
 }
 
 export function KanbanGanttView({
@@ -153,10 +162,13 @@ export function KanbanGanttView({
   onSelectThread,
   onEditTodo,
   onLaunchTodo,
+  scheduledTasks = [],
+  onEditScheduledTask,
 }: KanbanGanttViewProps) {
   const [zoom, setZoom] = useState<GanttZoom>("week");
   const [groupBy, setGroupBy] = useState<GanttGroupBy>("project");
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const [scheduledGroupExpanded, setScheduledGroupExpanded] = useState(false);
   const [unscheduledOpen, setUnscheduledOpen] = useState(true);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -996,6 +1008,228 @@ export function KanbanGanttView({
                 );
               })
             )}
+
+            {/* Collapsible Scheduled Tasks group (default collapsed, read-only markers) */}
+            {(() => {
+              const timedScheduled = scheduledTasks.filter(
+                (item) => item.task.schedule.type !== "webhook",
+              );
+              if (timedScheduled.length === 0) return null;
+              const projected = timedScheduled.map((item) => ({
+                item,
+                dates: projectScheduledOccurrences(item.task, windowStart, totalDays, today),
+              }));
+              let minOcc: string | undefined;
+              let maxOcc: string | undefined;
+              for (const row of projected) {
+                for (const d of row.dates) {
+                  if (!minOcc || d < minOcc) minOcc = d;
+                  if (!maxOcc || d > maxOcc) maxOcc = d;
+                }
+              }
+              const enabledCount = timedScheduled.filter((x) => x.task.enabled).length;
+              const occLeftPx = minOcc ? diffDaysIso(windowStart, minOcc) * dayWidth : 0;
+              const occSpanDays =
+                minOcc && maxOcc ? Math.max(1, diffDaysIso(minOcc, maxOcc) + 1) : 1;
+              const occWidthPx = Math.max(20, occSpanDays * dayWidth);
+              const occRangeText =
+                minOcc && maxOcc
+                  ? minOcc === maxOcc
+                    ? formatShortDateLabel(minOcc, lang)
+                    : `${formatShortDateLabel(minOcc, lang)} - ${formatShortDateLabel(maxOcc, lang)}`
+                  : "";
+
+              return (
+                <div className="border-t border-border/70">
+                  <div className="flex border-b border-border/60 bg-muted/30">
+                    <button
+                      type="button"
+                      onClick={() => setScheduledGroupExpanded((v) => !v)}
+                      className={cn(
+                        LABEL_COL_WIDTH_CLASS,
+                        "sticky left-0 z-10 flex h-8 shrink-0 items-center gap-1.5 border-r border-border bg-muted/40 px-3 text-left text-2xs font-semibold text-foreground transition-colors hover:bg-muted/70",
+                        KANBAN_FOCUS_RING_CLASS,
+                      )}
+                    >
+                      {scheduledGroupExpanded ? (
+                        <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0" />
+                      ) : (
+                        <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0" />
+                      )}
+                      <CalendarClockIcon
+                        aria-hidden="true"
+                        className="size-3 shrink-0 text-muted-foreground"
+                      />
+                      <span className="truncate">{tk(lang, "Terjadwal", "Scheduled")}</span>
+                      <span className="ml-auto flex shrink-0 items-center gap-1">
+                        <Badge variant="secondary" size="sm" className="tabular-nums">
+                          {tk(lang, `${enabledCount} aktif`, `${enabledCount} active`)}
+                        </Badge>
+                        <Badge variant="outline" size="sm" className="tabular-nums">
+                          {timedScheduled.length}
+                        </Badge>
+                      </span>
+                    </button>
+                    <div style={{ width: timelineWidthPx }} className="relative h-8 shrink-0">
+                      {todayOffsetDays >= 0 && todayOffsetDays < totalDays ? (
+                        <div
+                          aria-hidden="true"
+                          style={{ left: todayOffsetDays * dayWidth + dayWidth / 2 }}
+                          className="pointer-events-none absolute inset-y-0 z-[1] w-px bg-ring/55"
+                        />
+                      ) : null}
+                      {!scheduledGroupExpanded && minOcc && maxOcc ? (
+                        <Tooltip>
+                          <TooltipTrigger
+                            delay={200}
+                            closeDelay={80}
+                            render={
+                              <button
+                                type="button"
+                                onClick={() => setScheduledGroupExpanded(true)}
+                                style={{
+                                  left: occLeftPx + 1,
+                                  width: Math.max(20, occWidthPx - 2),
+                                  top: 6,
+                                }}
+                                aria-label={tk(
+                                  lang,
+                                  `Terjadwal: ${occRangeText}`,
+                                  `Scheduled: ${occRangeText}`,
+                                )}
+                                className={cn(
+                                  "absolute z-[2] flex h-5 items-center overflow-hidden rounded-md border border-dashed border-info/45 bg-info/10 px-1.5 text-[10px] font-medium text-info-foreground tabular-nums transition-colors hover:bg-info/18 dark:bg-info/16",
+                                  KANBAN_FOCUS_RING_CLASS,
+                                )}
+                              />
+                            }
+                          >
+                            <span className="pointer-events-none truncate">{occRangeText}</span>
+                          </TooltipTrigger>
+                          <TooltipPopup side="top">
+                            <div className="flex flex-col gap-0.5 text-2xs">
+                              <span className="font-semibold">
+                                {tk(lang, "Tugas terjadwal", "Scheduled tasks")}
+                              </span>
+                              <span className="tabular-nums text-muted-foreground">
+                                {occRangeText}
+                              </span>
+                              <span className="text-muted-foreground">
+                                {tk(
+                                  lang,
+                                  `${enabledCount}/${timedScheduled.length} aktif (klik untuk melihat)`,
+                                  `${enabledCount}/${timedScheduled.length} active (click to expand)`,
+                                )}
+                              </span>
+                            </div>
+                          </TooltipPopup>
+                        </Tooltip>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {scheduledGroupExpanded
+                    ? projected.map(({ item, dates }) => {
+                        const t = item.task;
+                        const isOnce = t.schedule.type === "once";
+                        const summary = formatScheduledTaskSummary(t.schedule, lang);
+                        return (
+                          <div
+                            key={item.key}
+                            className="flex border-b border-border/45 hover:bg-accent/20"
+                          >
+                            <div
+                              className={cn(
+                                LABEL_COL_WIDTH_CLASS,
+                                "sticky left-0 z-10 flex h-9 shrink-0 items-center justify-between gap-2 border-r border-border bg-card px-3",
+                              )}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => onEditScheduledTask?.(item)}
+                                className={cn(
+                                  "flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-left text-xs text-foreground transition-colors hover:text-foreground/80",
+                                  KANBAN_FOCUS_RING_CLASS,
+                                )}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="size-1.5 shrink-0 rounded-full"
+                                  style={{ backgroundColor: item.projectColor }}
+                                />
+                                <span className="truncate font-medium">{t.title}</span>
+                              </button>
+                              <Badge
+                                variant={t.enabled ? "secondary" : "outline"}
+                                size="sm"
+                                className="shrink-0 tabular-nums"
+                              >
+                                {summary}
+                              </Badge>
+                            </div>
+                            <div style={{ width: timelineWidthPx }} className="relative h-9 shrink-0">
+                              {todayOffsetDays >= 0 && todayOffsetDays < totalDays ? (
+                                <div
+                                  aria-hidden="true"
+                                  style={{ left: todayOffsetDays * dayWidth + dayWidth / 2 }}
+                                  className="pointer-events-none absolute inset-y-0 z-[1] w-px bg-ring/55"
+                                />
+                              ) : null}
+                              {dates.map((iso) => {
+                                const leftIdx = diffDaysIso(windowStart, iso);
+                                if (leftIdx < 0 || leftIdx >= totalDays) return null;
+                                const centerPx = leftIdx * dayWidth + dayWidth / 2;
+                                return (
+                                  <Tooltip key={iso}>
+                                    <TooltipTrigger
+                                      delay={180}
+                                      closeDelay={80}
+                                      render={
+                                        <button
+                                          type="button"
+                                          onClick={() => onEditScheduledTask?.(item)}
+                                          aria-label={`${t.title} (${formatShortDateLabel(iso, lang)})`}
+                                          style={{
+                                            left: centerPx - 6,
+                                            top: 12,
+                                          }}
+                                          className={cn(
+                                            "absolute z-[2] size-3 border transition-colors",
+                                            KANBAN_FOCUS_RING_CLASS,
+                                            isOnce ? "rotate-45 rounded-[2px]" : "rounded-full",
+                                            t.enabled
+                                              ? "border-info/60 bg-info/30 hover:bg-info/50"
+                                              : "border-input bg-muted opacity-65",
+                                          )}
+                                        />
+                                      }
+                                    />
+                                    <TooltipPopup side="top">
+                                      <div className="flex flex-col gap-0.5 text-2xs">
+                                        <span className="font-semibold">{t.title}</span>
+                                        <span className="text-muted-foreground">{summary}</span>
+                                        <span className="tabular-nums text-muted-foreground">
+                                          {t.nextRunAt && iso === formatIsoDateLocal(new Date(t.nextRunAt))
+                                            ? tk(
+                                                lang,
+                                                `Berikutnya: ${formatScheduledDateTime(t.nextRunAt)}`,
+                                                `Next: ${formatScheduledDateTime(t.nextRunAt)}`,
+                                              )
+                                            : formatShortDateLabel(iso, lang)}
+                                        </span>
+                                      </div>
+                                    </TooltipPopup>
+                                  </Tooltip>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })
+                    : null}
+                </div>
+              );
+            })()}
           </div>
         </div>
 

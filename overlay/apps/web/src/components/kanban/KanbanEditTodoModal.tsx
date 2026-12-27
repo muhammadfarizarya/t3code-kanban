@@ -1,4 +1,4 @@
-import { CalendarIcon, Trash2Icon, GitBranchIcon, XIcon, ZapIcon } from "lucide-react";
+import { CalendarClockIcon, CalendarIcon, Trash2Icon, GitBranchIcon, XIcon, ZapIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -22,6 +22,7 @@ export interface KanbanEditTodoModalProps {
   readonly onSave: (id: string, patch: KanbanTodoEditPatch) => void;
   readonly onDelete?: (id: string) => void;
   readonly onLaunch?: (todo: KanbanTodoItem) => void;
+  readonly onSchedule?: (todo: KanbanTodoItem) => void;
   readonly onClose: () => void;
 }
 
@@ -33,6 +34,7 @@ export function KanbanEditTodoModal({
   onSave,
   onDelete,
   onLaunch,
+  onSchedule,
   onClose,
 }: KanbanEditTodoModalProps) {
   const [title, setTitle] = useState(todo.title);
@@ -226,6 +228,24 @@ export function KanbanEditTodoModal({
               >
                 <Trash2Icon aria-hidden="true" className="size-3.5" />
                 <span>{tk(lang, "Hapus", "Delete")}</span>
+              </Button>
+            ) : null}
+            {onSchedule ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  onSchedule({
+                    ...todo,
+                    title: title.trim() || todo.title,
+                    prompt: prompt.trim() || title.trim() || todo.prompt,
+                    useWorktree,
+                  });
+                  onClose();
+                }}
+              >
+                <CalendarClockIcon aria-hidden="true" className="size-3.5" />
+                <span>{tk(lang, "Jadwalkan", "Schedule")}</span>
               </Button>
             ) : null}
             {onLaunch ? (

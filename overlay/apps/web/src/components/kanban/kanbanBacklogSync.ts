@@ -1,10 +1,11 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import {
   executeAtomQuery,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { projectEnvironment } from "../../state/projects";
@@ -13,6 +14,16 @@ import {
   type KanbanTodoItem,
   nowIsoString,
 } from "./kanbanStorage";
+import {
+  type KanbanTaskPipeline,
+  type PipelineDefaults,
+  normalizePipelineDefaults,
+} from "./kanbanThreebot";
+
+/** Local copy of v0.1.18's fileContentRevision so overlay works on both v0.1.17 and v0.1.18. */
+function fileContentRevision(contents: string): string {
+  return `${contents.length}:${bytesToHex(sha256(utf8ToBytes(contents)))}`;
+}
 
 export const BACKLOG_SYNC_RELATIVE_PATH = ".t3-kanban/backlog.json";
 const TOMBSTONE_TTL_MS = 30 * 24 * 3_600_000;
@@ -31,11 +42,15 @@ export interface KanbanBacklogFile {
   readonly updatedAt: string;
   readonly todos: readonly KanbanTodoItem[];
   readonly collections: readonly KanbanCollection[];
+  readonly pipelineDefaults?: PipelineDefaults | undefined;
+  readonly threadPipelines?: Readonly<Record<string, KanbanTaskPipeline>> | undefined;
 }
 
 export interface BacklogSyncSnapshot {
   readonly todos: readonly KanbanTodoItem[];
   readonly collections: readonly KanbanCollection[];
+  readonly pipelineDefaults?: PipelineDefaults | undefined;
+  readonly threadPipelines: Readonly<Record<string, KanbanTaskPipeline>>;
   readonly revision: string | null;
   readonly syncedAt: string;
 }
@@ -95,6 +110,46 @@ export function visibleCollections(
   return items.filter((item) => !item.deletedAt);
 }
 
+export function mergeThreadPipelines(
+  local: Readonly<Record<string, KanbanTaskPipeline>>,
+  remote: Readonly<Record<string, KanbanTaskPipeline>> | undefined,
+): Record<string, KanbanTaskPipeline> {
+  const merged: Record<string, KanbanTaskPipeline> = {};
+  if (remote) {
+    for (const [key, value] of Object.entries(remote)) {
+      if (value && typeof value === "object") merged[key] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(local)) {
+    if (!value || typeof value !== "object") continue;
+    const existing = merged[key];
+    if (!existing) {
+      merged[key] = value;
+      continue;
+    }
+    const localMs = value.updatedAt ? Date.parse(value.updatedAt) : 0;
+    const remoteMs = existing.updatedAt ? Date.parse(existing.updatedAt) : 0;
+    if ((Number.isFinite(localMs) ? localMs : 0) >= (Number.isFinite(remoteMs) ? remoteMs : 0)) {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+export function mergePipelineDefaults(
+  local: PipelineDefaults | undefined,
+  remote: PipelineDefaults | undefined,
+): PipelineDefaults | undefined {
+  if (!local && !remote) return undefined;
+  if (!local) return remote;
+  if (!remote) return local;
+  const localMs = local.updatedAt ? Date.parse(local.updatedAt) : 0;
+  const remoteMs = remote.updatedAt ? Date.parse(remote.updatedAt) : 0;
+  return (Number.isFinite(localMs) ? localMs : 0) >= (Number.isFinite(remoteMs) ? remoteMs : 0)
+    ? local
+    : remote;
+}
+
 export function parseBacklogFile(raw: string): KanbanBacklogFile | null {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -104,11 +159,23 @@ export function parseBacklogFile(raw: string): KanbanBacklogFile | null {
     const collections = Array.isArray(record.collections)
       ? (record.collections as KanbanCollection[])
       : [];
+    const pipelineDefaults =
+      record.pipelineDefaults &&
+      typeof record.pipelineDefaults === "object" &&
+      "stages" in record.pipelineDefaults
+        ? normalizePipelineDefaults(record.pipelineDefaults)
+        : undefined;
+    const threadPipelines =
+      record.threadPipelines && typeof record.threadPipelines === "object"
+        ? record.threadPipelines
+        : undefined;
     return {
       version: 1,
       updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : nowIsoString(),
       todos,
       collections,
+      ...(pipelineDefaults ? { pipelineDefaults } : {}),
+      ...(threadPipelines ? { threadPipelines } : {}),
     };
   } catch {
     return null;
@@ -118,12 +185,16 @@ export function parseBacklogFile(raw: string): KanbanBacklogFile | null {
 export function serializeBacklogFile(
   todos: readonly KanbanTodoItem[],
   collections: readonly KanbanCollection[],
+  pipelineDefaults?: PipelineDefaults,
+  threadPipelines?: Readonly<Record<string, KanbanTaskPipeline>>,
 ): string {
   const payload: KanbanBacklogFile = {
     version: 1,
     updatedAt: nowIsoString(),
     todos,
     collections,
+    ...(pipelineDefaults ? { pipelineDefaults } : {}),
+    ...(threadPipelines && Object.keys(threadPipelines).length > 0 ? { threadPipelines } : {}),
   };
   return `${JSON.stringify(payload, null, 2)}\n`;
 }
@@ -185,27 +256,54 @@ export async function syncKanbanBacklog(input: {
   readonly anchor: BacklogSyncAnchor;
   readonly localTodos: readonly KanbanTodoItem[];
   readonly localCollections: readonly KanbanCollection[];
+  readonly localPipelineDefaults?: PipelineDefaults | undefined;
+  readonly localThreadPipelines?: Readonly<Record<string, KanbanTaskPipeline>> | undefined;
   readonly writeIfChanged?: boolean;
 }): Promise<BacklogSyncSnapshot> {
-  const { anchor, localTodos, localCollections, writeIfChanged = true } = input;
+  const {
+    anchor,
+    localTodos,
+    localCollections,
+    localPipelineDefaults,
+    localThreadPipelines = {},
+    writeIfChanged = true,
+  } = input;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const remote = await readRemoteBacklog(anchor);
     const mergedTodos = mergeSyncedRecords(localTodos, remote.data.todos);
     const mergedCollections = mergeSyncedRecords(localCollections, remote.data.collections);
+    const mergedPipelineDefaults = mergePipelineDefaults(
+      localPipelineDefaults,
+      remote.data.pipelineDefaults,
+    );
+    const mergedThreadPipelines = mergeThreadPipelines(
+      localThreadPipelines,
+      remote.data.threadPipelines,
+    );
 
-    const nextContents = serializeBacklogFile(mergedTodos, mergedCollections);
+    const nextContents = serializeBacklogFile(
+      mergedTodos,
+      mergedCollections,
+      mergedPipelineDefaults,
+      mergedThreadPipelines,
+    );
     const nextRevision = fileContentRevision(nextContents);
 
     const remoteMatchesMerged =
       remote.exists &&
       JSON.stringify(remote.data.todos) === JSON.stringify(mergedTodos) &&
-      JSON.stringify(remote.data.collections) === JSON.stringify(mergedCollections);
+      JSON.stringify(remote.data.collections) === JSON.stringify(mergedCollections) &&
+      JSON.stringify(remote.data.pipelineDefaults ?? null) ===
+        JSON.stringify(mergedPipelineDefaults ?? null) &&
+      JSON.stringify(remote.data.threadPipelines ?? {}) === JSON.stringify(mergedThreadPipelines);
 
     if (!writeIfChanged || remoteMatchesMerged) {
       return {
         todos: mergedTodos,
         collections: mergedCollections,
+        ...(mergedPipelineDefaults ? { pipelineDefaults: mergedPipelineDefaults } : {}),
+        threadPipelines: mergedThreadPipelines,
         revision: remote.revision,
         syncedAt: nowIsoString(),
       };
@@ -230,6 +328,8 @@ export async function syncKanbanBacklog(input: {
       return {
         todos: mergedTodos,
         collections: mergedCollections,
+        ...(mergedPipelineDefaults ? { pipelineDefaults: mergedPipelineDefaults } : {}),
+        threadPipelines: mergedThreadPipelines,
         revision: nextRevision,
         syncedAt: nowIsoString(),
       };
@@ -248,8 +348,15 @@ export async function syncKanbanBacklog(input: {
 export function downloadBacklogJson(
   todos: readonly KanbanTodoItem[],
   collections: readonly KanbanCollection[],
+  pipelineDefaults?: PipelineDefaults,
+  threadPipelines?: Readonly<Record<string, KanbanTaskPipeline>>,
 ): void {
-  const contents = serializeBacklogFile(visibleTodos(todos), visibleCollections(collections));
+  const contents = serializeBacklogFile(
+    visibleTodos(todos),
+    visibleCollections(collections),
+    pipelineDefaults,
+    threadPipelines,
+  );
   const blob = new Blob([contents], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

@@ -1,7 +1,14 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
-export type KanbanViewMode = "board" | "projects" | "list";
+import {
+  type KanbanTaskPipeline,
+  type PipelineDefaults,
+  createDefaultPipelineDefaults,
+  normalizePipelineDefaults,
+} from "./kanbanThreebot";
+
+export type KanbanViewMode = "board" | "pipeline" | "projects" | "list";
 export type KanbanScopeFilter = "all" | "human" | "auto";
 export type KanbanPriority = "high" | "normal" | "low";
 export type CollectionStatus = "planned" | "in_progress" | "review" | "done";
@@ -19,6 +26,7 @@ export interface KanbanTodoItem {
   readonly priority: KanbanPriority;
   readonly modelSelection?: ModelSelection | null;
   readonly useWorktree?: boolean | undefined;
+  readonly pipeline?: KanbanTaskPipeline | null | undefined;
   readonly createdAt: string;
   readonly updatedAt?: string | undefined;
   readonly deletedAt?: string | undefined;
@@ -53,6 +61,8 @@ export interface KanbanPrefs {
 const TODOS_KEY = "t3code:kanban:todos:v1";
 const COLLECTIONS_KEY = "t3code:kanban:collections:v1";
 const PREFS_KEY = "t3code:kanban:prefs:v2";
+const PIPELINE_DEFAULTS_KEY = "t3code:kanban:pipeline-defaults:v1";
+const THREAD_PIPELINES_KEY = "t3code:kanban:thread-pipelines:v1";
 
 export const DEFAULT_PREFS: KanbanPrefs = {
   view: "board",
@@ -133,6 +143,46 @@ export function loadKanbanPrefs(): KanbanPrefs {
 export function saveKanbanPrefs(prefs: KanbanPrefs): void {
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadPipelineDefaults(): PipelineDefaults {
+  try {
+    const raw = localStorage.getItem(PIPELINE_DEFAULTS_KEY);
+    if (!raw) return createDefaultPipelineDefaults();
+    const parsed = JSON.parse(raw) as Partial<PipelineDefaults>;
+    return normalizePipelineDefaults(parsed);
+  } catch {
+    return createDefaultPipelineDefaults();
+  }
+}
+
+export function savePipelineDefaults(defaults: PipelineDefaults): void {
+  try {
+    localStorage.setItem(PIPELINE_DEFAULTS_KEY, JSON.stringify(defaults));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadThreadPipelines(): Record<string, KanbanTaskPipeline> {
+  try {
+    const raw = localStorage.getItem(THREAD_PIPELINES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, KanbanTaskPipeline>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveThreadPipelines(map: Readonly<Record<string, KanbanTaskPipeline>>): void {
+  try {
+    localStorage.setItem(THREAD_PIPELINES_KEY, JSON.stringify(map));
   } catch {
     // ignore
   }

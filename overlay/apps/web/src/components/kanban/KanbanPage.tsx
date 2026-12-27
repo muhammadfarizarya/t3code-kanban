@@ -39,9 +39,13 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../../types";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { KanbanListView, KanbanProjectsView } from "./KanbanAltViews";
+import { KANBAN_COLUMN_CLASS, KANBAN_TOGGLE_SM_CLASS } from "./kanbanUiClasses";
 import {
   type KanbanStagedAttachment,
   deleteQueuedTodoAttachments,
@@ -269,7 +273,7 @@ export function KanbanPage() {
       projectKey: p.key,
       environmentId: p.project.environmentId,
       cwd: p.project.workspaceRoot!,
-      label: `${p.project.title} · ${shortenHost(p.hostLabel)}`,
+      label: `${p.project.title} (${shortenHost(p.hostLabel)})`,
     }));
 
   const activeSyncAnchor =
@@ -590,7 +594,7 @@ export function KanbanPage() {
               title: item.isError
                 ? tk(lang, "Thread berhenti karena error", "Thread failed")
                 : tk(lang, "Selesai, menunggu tinjauan", "Completed, ready for review"),
-              description: `${item.projectTitle} · ${item.thread.title}`,
+              description: `${item.projectTitle}: ${item.thread.title}`,
               data: {
                 hideCopyButton: true,
                 onCardClick: () => {
@@ -1158,13 +1162,13 @@ export function KanbanPage() {
         description: payload.useWorktree
           ? tk(
               lang,
-              `${proj.project.title} · Menyiapkan worktree terpisah`,
-              `${proj.project.title} · Preparing isolated worktree`,
+              `${proj.project.title}: Menyiapkan worktree terpisah`,
+              `${proj.project.title}: Preparing isolated worktree`,
             )
           : tk(
               lang,
-              `${proj.project.title} · Dipindahkan ke Berjalan`,
-              `${proj.project.title} · Moved to Running`,
+              `${proj.project.title}: Dipindahkan ke Berjalan`,
+              `${proj.project.title}: Moved to Running`,
             ),
       });
     }
@@ -1264,19 +1268,19 @@ export function KanbanPage() {
         description: activeStage
           ? tk(
               lang,
-              `${todo.projectTitle} · Tahap ${stageLabel(activeStage, lang, orderedCols)}${stageCfg?.botName ? ` (${stageCfg.botName})` : ""}`,
-              `${todo.projectTitle} · Stage ${stageLabel(activeStage, lang, orderedCols)}${stageCfg?.botName ? ` (${stageCfg.botName})` : ""}`,
+              `${todo.projectTitle}: Tahap ${stageLabel(activeStage, lang, orderedCols)}${stageCfg?.botName ? ` (${stageCfg.botName})` : ""}`,
+              `${todo.projectTitle}: Stage ${stageLabel(activeStage, lang, orderedCols)}${stageCfg?.botName ? ` (${stageCfg.botName})` : ""}`,
             )
           : todo.useWorktree
             ? tk(
                 lang,
-                `${todo.projectTitle} · Menyiapkan worktree terpisah`,
-                `${todo.projectTitle} · Preparing isolated worktree`,
+                `${todo.projectTitle}: Menyiapkan worktree terpisah`,
+                `${todo.projectTitle}: Preparing isolated worktree`,
               )
             : tk(
                 lang,
-                `${todo.projectTitle} · Dipindahkan ke Berjalan`,
-                `${todo.projectTitle} · Moved to Running`,
+                `${todo.projectTitle}: Dipindahkan ke Berjalan`,
+                `${todo.projectTitle}: Moved to Running`,
               ),
       });
     } else if (queuedAtts.length > 0) {
@@ -1389,7 +1393,7 @@ export function KanbanPage() {
         `Masuk ke ${stageLabel(targetStage, lang, pipelineDefaultsRef.current.columns)}`,
         `Moved to ${stageLabel(targetStage, lang, pipelineDefaultsRef.current.columns)}`,
       ),
-      description: `${stageCfg.botName ? `${stageCfg.botName} · ` : ""}${modelSelection.model}`,
+      description: `${stageCfg.botName ? `${stageCfg.botName}: ` : ""}${modelSelection.model}`,
     });
   };
 
@@ -1958,23 +1962,24 @@ export function KanbanPage() {
               onDragLeave={() => setDragOverCol((cur) => (cur === "running" ? null : cur))}
               onDrop={(e) => onDropColumn(e, "running")}
               className={cn(
-                "flex min-h-0 min-w-72 flex-col rounded-2xl border bg-muted/25 transition-colors",
-                dragOverCol === "running" ? "border-info ring-1 ring-info" : "border-border/55",
+                KANBAN_COLUMN_CLASS,
+                "min-w-72",
+                dragOverCol === "running" && "border-info ring-1 ring-info",
               )}
             >
               <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
                 <span className="flex items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
-                  <span className="size-2 animate-pulse rounded-full bg-info" />
+                  <span aria-hidden="true" className="size-2 animate-status-pulse rounded-full bg-info" />
                   {tk(lang, "Berjalan", "Running")}
-                  <span className="rounded-md bg-info/12 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-info">
+                  <Badge variant="info" size="sm" className="tabular-nums">
                     {runningItems.length}
-                  </span>
+                  </Badge>
                 </span>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
                 {runningItems.map((item) => renderThreadCard(item))}
                 {runningItems.length === 0 ? (
-                  <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
+                  <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground">
                     {tk(lang, "Tidak ada thread berjalan", "No running threads")}
                   </div>
                 ) : null}
@@ -1990,40 +1995,39 @@ export function KanbanPage() {
               onDragLeave={() => setDragOverCol((cur) => (cur === "confirm" ? null : cur))}
               onDrop={(e) => onDropColumn(e, "confirm")}
               className={cn(
-                "flex min-h-0 min-w-72 flex-col rounded-2xl border bg-muted/25 transition-colors",
-                dragOverCol === "confirm"
-                  ? "border-success ring-1 ring-success"
-                  : "border-border/55",
+                KANBAN_COLUMN_CLASS,
+                "min-w-72",
+                dragOverCol === "confirm" && "border-success ring-1 ring-success",
               )}
             >
               <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
                 <span className="flex items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
-                  <CircleCheckIcon className="size-3.5 text-success" />
+                  <CircleCheckIcon aria-hidden="true" className="size-3.5 text-success" />
                   {tk(lang, "Perlu Ditinjau", "Needs Review")}
-                  <span className="rounded-md bg-success/12 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-success">
+                  <Badge variant="success" size="sm" className="tabular-nums">
                     {confirmItems.length}
-                  </span>
+                  </Badge>
                 </span>
                 {clearableConfirmItems.length > 0 ? (
-                  <button
-                    type="button"
+                  <Button
+                    size="xs"
+                    variant="ghost-muted"
                     onClick={handleMarkAllConfirmViewed}
                     aria-label={tk(
                       lang,
                       "Tandai semua thread selesai (kecuali error & input) sebagai dibaca",
                       "Mark all completed threads (excluding errors & prompts) as viewed",
                     )}
-                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
                   >
-                    <CheckCheckIcon className="size-3" />
+                    <CheckCheckIcon aria-hidden="true" className="size-3" />
                     <span>{tk(lang, "Tandai dibaca", "Mark all read")}</span>
-                  </button>
+                  </Button>
                 ) : null}
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
                 {confirmItems.map((item) => renderThreadCard(item))}
                 {confirmItems.length === 0 ? (
-                  <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
+                  <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground">
                     {tk(lang, "Semua sudah ditinjau", "All caught up")}
                   </div>
                 ) : null}
@@ -2040,59 +2044,49 @@ export function KanbanPage() {
                 onDragLeave={() => setDragOverCol((cur) => (cur === "viewed" ? null : cur))}
                 onDrop={(e) => onDropColumn(e, "viewed")}
                 className={cn(
-                  "flex min-h-0 min-w-72 flex-col rounded-2xl border bg-muted/25 transition-colors",
-                  dragOverCol === "viewed"
-                    ? "border-primary ring-1 ring-primary"
-                    : "border-border/55",
+                  KANBAN_COLUMN_CLASS,
+                  "min-w-72",
+                  dragOverCol === "viewed" && "border-ring ring-1 ring-ring",
                 )}
               >
                 <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
-                  <div className="inline-flex items-center rounded-lg bg-background/70 p-0.5 text-2xs">
-                    <button
-                      type="button"
-                      onClick={() => setCol4Mode("viewed")}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition-all",
-                        col4Mode === "viewed"
-                          ? "bg-card text-foreground shadow-2xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
+                  <ToggleGroup
+                    aria-label={tk(lang, "Mode kolom akhir", "Completed column mode")}
+                    variant="segmented"
+                    size="segmented"
+                    value={[col4Mode]}
+                    onValueChange={(values) => {
+                      const next = values[0];
+                      if (next === "viewed" || next === "archived") setCol4Mode(next);
+                    }}
+                  >
+                    <Toggle value="viewed" className={KANBAN_TOGGLE_SM_CLASS}>
                       <span>{tk(lang, "Dilihat", "Viewed")}</span>
                       <span className="tabular-nums opacity-70">{viewedItems.length}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCol4Mode("archived")}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-all",
-                        col4Mode === "archived"
-                          ? "bg-card text-foreground shadow-2xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
+                    </Toggle>
+                    <Toggle value="archived" className={KANBAN_TOGGLE_SM_CLASS}>
                       <span>{tk(lang, "Arsip", "Archived")}</span>
                       <span className="tabular-nums opacity-70">{archivedItems.length}</span>
-                    </button>
-                  </div>
+                    </Toggle>
+                  </ToggleGroup>
                   {col4Mode === "viewed" && stale3dCandidates.length > 0 ? (
-                    <button
-                      type="button"
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
                       onClick={() => void handleBatchSettleStale()}
-                      className="rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
                     >
                       {tk(
                         lang,
                         `Arsip >3h (${stale3dCandidates.length})`,
                         `Archive >3d (${stale3dCandidates.length})`,
                       )}
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
                 <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
                   {col4Items.map((item) => renderThreadCard(item))}
                   {col4Items.length === 0 ? (
-                    <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
+                    <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground">
                       <span>
                         {col4Mode === "viewed"
                           ? tk(lang, "Belum ada thread dilihat", "No viewed threads")
@@ -2192,7 +2186,7 @@ export function KanbanPage() {
               projectTitle: p.project.title,
               workspaceRoot: p.project.workspaceRoot ?? null,
               shortHost: shortenHost(p.hostLabel),
-              label: `${p.project.title} · ${shortenHost(p.hostLabel)}`,
+              label: `${p.project.title} (${shortenHost(p.hostLabel)})`,
             }))}
             defaultProjectKey={defaultNewTaskProjectKey}
             threebotBots={threebotBots}

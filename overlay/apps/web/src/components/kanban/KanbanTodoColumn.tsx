@@ -6,14 +6,18 @@ import {
   PanelLeftCloseIcon,
   PencilIcon,
   PlayIcon,
-  PlusIcon,
   Trash2Icon,
   ZapIcon,
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Kbd } from "../ui/kbd";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { getQueuedTodoAttachmentCount } from "./kanbanAttachments";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
@@ -25,6 +29,13 @@ import {
   stageShortCode,
 } from "./kanbanThreebot";
 import { formatModelTag, shortenHost } from "./kanbanTypes";
+import {
+  KANBAN_CARD_CLASS,
+  KANBAN_COLUMN_CLASS,
+  KANBAN_FOCUS_RING_CLASS,
+  KANBAN_TOGGLE_SM_CLASS,
+  KANBAN_TOGGLE_XS_CLASS,
+} from "./kanbanUiClasses";
 
 export interface KanbanTodoEditPatch {
   readonly title: string;
@@ -70,7 +81,7 @@ export function KanbanTodoColumn({
   pipelineColumns,
   projectWorkspaceRoots,
   threebotSkills = [],
-  onOpenNewTask,
+  onOpenNewTask: _onOpenNewTask,
   onCollapse,
   onDragStartTodo,
   onDeleteTodo,
@@ -116,63 +127,52 @@ export function KanbanTodoColumn({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
-        "flex min-h-0 min-w-0 w-full flex-col rounded-2xl border bg-muted/25 transition-colors",
-        dragActive ? "border-primary ring-1 ring-primary" : "border-border/55",
+        KANBAN_COLUMN_CLASS,
+        dragActive && "border-ring ring-1 ring-ring",
       )}
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2">
-        <span className="flex min-w-0 items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
-          <span className="size-2 shrink-0 rounded-full bg-muted-foreground/70" />
-          <span className="truncate">{tk(lang, "Antrean", "Todo")}</span>
-          <span className="rounded-md bg-background/80 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
-            {visibleTodos.length}
-          </span>
-        </span>
-        <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            aria-label={tk(lang, "Tugas baru", "New task")}
-            onClick={onOpenNewTask}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
+        <ToggleGroup
+          aria-label={tk(lang, "Filter prioritas Todo", "Filter Todo priority")}
+          variant="segmented"
+          size="segmented"
+          value={[todoCategory]}
+          onValueChange={(values) => {
+            const next = values[0];
+            if (next) onChangeCategory(next as TodoColumnFilter);
+          }}
+        >
+          <Toggle value="all" className={KANBAN_TOGGLE_SM_CLASS}>
+            <span>{tk(lang, "Antrean", "Todo")}</span>
+            <span className="tabular-nums opacity-70">{totalTodoCount}</span>
+          </Toggle>
+          <Toggle value="high" className={KANBAN_TOGGLE_SM_CLASS}>
+            <span>{tk(lang, "Penting", "High")}</span>
+            <span className="tabular-nums opacity-70">{highPriorityCount}</span>
+          </Toggle>
+        </ToggleGroup>
+        <Tooltip>
+          <TooltipTrigger
+            delay={200}
+            closeDelay={80}
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={tk(lang, "Sembunyikan kolom Todo", "Collapse Todo column")}
+                onClick={onCollapse}
+              />
+            }
           >
-            <PlusIcon className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label={tk(lang, "Sembunyikan kolom Todo", "Collapse Todo column")}
-            onClick={onCollapse}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
-          >
-            <PanelLeftCloseIcon className="size-3.5" />
-          </button>
-        </div>
+            <PanelLeftCloseIcon aria-hidden="true" className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipPopup side="top">
+            {tk(lang, "Sembunyikan Todo", "Collapse Todo")}
+          </TooltipPopup>
+        </Tooltip>
       </div>
 
-      <div className="flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-border/50 px-3 pb-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {(
-          [
-            ["all", tk(lang, "Semua", "All"), totalTodoCount],
-            ["high", tk(lang, "Penting", "High"), highPriorityCount],
-          ] as const
-        ).map(([cat, label, cnt]) => (
-          <button
-            key={cat}
-            type="button"
-            onClick={() => onChangeCategory(cat)}
-            className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-2xs transition-colors",
-              todoCategory === cat
-                ? "bg-card font-medium text-foreground shadow-2xs"
-                : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
-            )}
-          >
-            <span>{label}</span>
-            <span className="tabular-nums opacity-65">{cnt}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
         {visibleTodos.map((todo) => {
           const attCount = getQueuedTodoAttachmentCount(todo.id);
           const modelTag = formatModelTag(todo.modelSelection?.model ?? "");
@@ -188,11 +188,13 @@ export function KanbanTodoColumn({
                     cancelEdit();
                   }
                 }}
-                className="flex flex-col gap-2 rounded-xl border border-primary/55 bg-card p-3 shadow-sm ring-1 ring-primary/20"
+                className="flex flex-col gap-2 rounded-lg border border-ring bg-card p-3 shadow-xs/5"
               >
-                <input
+                <Input
                   type="text"
+                  size="compact"
                   autoFocus
+                  aria-label={tk(lang, "Judul tugas", "Task title")}
                   value={draftTitle}
                   onChange={(e) => setDraftTitle(e.currentTarget.value)}
                   onKeyDown={(e) => {
@@ -202,7 +204,6 @@ export function KanbanTodoColumn({
                     }
                   }}
                   placeholder={tk(lang, "Judul tugas…", "Task title…")}
-                  className="w-full rounded-md border border-border/70 bg-background px-2 py-1 text-xs font-medium text-foreground outline-none focus:border-primary"
                 />
                 <KanbanPromptTextarea
                   lang={lang}
@@ -219,11 +220,20 @@ export function KanbanTodoColumn({
                     "Detail (ketik / $ @ untuk command/skill/file)…",
                     "Details (type / $ @ for command/skill/file)…",
                   )}
-                  className="w-full resize-none rounded-md border border-border/70 bg-background px-2 py-1 text-2xs text-foreground outline-none focus:border-primary"
+                  className="w-full resize-none rounded-lg border border-input bg-background px-2.5 py-1.5 text-2xs text-foreground outline-none transition-shadow focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset dark:bg-input/32"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex items-center gap-1">
-                    <div className="inline-flex rounded-md border border-border/70 bg-muted/40 p-0.5 text-[10px]">
+                    <ToggleGroup
+                      aria-label={tk(lang, "Prioritas tugas", "Task priority")}
+                      variant="segmented"
+                      size="segmented"
+                      value={[draftPriority]}
+                      onValueChange={(values) => {
+                        const next = values[0];
+                        if (next) setDraftPriority(next as KanbanPriority);
+                      }}
+                    >
                       {(
                         [
                           ["high", tk(lang, "Tinggi", "High")],
@@ -231,58 +241,50 @@ export function KanbanTodoColumn({
                           ["low", tk(lang, "Rendah", "Low")],
                         ] as const
                       ).map(([p, label]) => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => setDraftPriority(p)}
-                          className={cn(
-                            "rounded px-1.5 py-0.5 font-medium transition-colors",
-                            draftPriority === p
-                              ? p === "high"
-                                ? "bg-destructive/15 text-destructive"
-                                : "bg-card text-foreground shadow-2xs"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
+                        <Toggle key={p} value={p} className={KANBAN_TOGGLE_XS_CLASS}>
                           {label}
-                        </button>
+                        </Toggle>
                       ))}
-                    </div>
+                    </ToggleGroup>
                     <button
                       type="button"
                       onClick={() => setDraftWorktree((v) => !v)}
+                      aria-pressed={draftWorktree}
                       aria-label={tk(
                         lang,
                         "Gunakan Git Worktree terpisah",
                         "Use isolated Git worktree",
                       )}
                       className={cn(
-                        "inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                        "inline-flex items-center gap-0.5 rounded-sm border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                        KANBAN_FOCUS_RING_CLASS,
                         draftWorktree
-                          ? "border-primary/40 bg-primary/12 text-primary"
-                          : "border-border/70 text-muted-foreground hover:text-foreground",
+                          ? "border-ring bg-accent text-foreground"
+                          : "border-input text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <GitBranchIcon className="size-2.5" />
+                      <GitBranchIcon aria-hidden="true" className="size-2.5" />
                       {"WT"}
                     </button>
                     <button
                       type="button"
                       onClick={() => setDraftDirect((v) => !v)}
+                      aria-pressed={draftDirect}
                       aria-label={tk(
                         lang,
                         "Aktifkan Direct (auto-advance Pipeline)",
                         "Toggle Direct (Pipeline auto-advance)",
                       )}
                       className={cn(
-                        "inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                        "inline-flex items-center gap-0.5 rounded-sm border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                        KANBAN_FOCUS_RING_CLASS,
                         draftDirect
-                          ? "border-success/45 bg-success/12 text-success"
-                          : "border-border/70 text-muted-foreground hover:text-foreground",
+                          ? "border-success/35 bg-success/8 text-success-foreground dark:bg-success/16"
+                          : "border-input text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <ZapIcon className="size-2.5" />
-                      {"DIRECT"}
+                      <ZapIcon aria-hidden="true" className="size-2.5" />
+                      {tk(lang, "Direct", "Direct")}
                     </button>
                   </div>
                   <div className="flex items-center gap-1">
@@ -305,8 +307,8 @@ export function KanbanTodoColumn({
               onDragStart={(e) => onDragStartTodo(e, todo)}
               onDoubleClick={() => startEdit(todo)}
               className={cn(
-                "group relative flex items-start gap-2.5 rounded-xl border border-border/65 bg-card px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-border hover:shadow-xs",
-                todo.priority === "high" && "border-l-2 border-l-destructive",
+                KANBAN_CARD_CLASS,
+                "flex items-start gap-2.5 px-3 py-2.5 hover:bg-accent/25",
               )}
             >
               <button
@@ -323,9 +325,12 @@ export function KanbanTodoColumn({
                     ),
                   });
                 }}
-                className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-muted-foreground/40 text-transparent transition-colors hover:border-success hover:bg-success/15 hover:text-success"
+                className={cn(
+                  "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-input text-transparent transition-colors hover:border-success hover:bg-success/15 hover:text-success-foreground",
+                  KANBAN_FOCUS_RING_CLASS,
+                )}
               >
-                <CheckIcon className="size-2.5" />
+                <CheckIcon aria-hidden="true" className="size-2.5" />
               </button>
               <div className="min-w-0 flex-1">
                 <div className="flex items-start justify-between gap-2">
@@ -333,7 +338,9 @@ export function KanbanTodoColumn({
                     {todo.title}
                   </span>
                   {todo.priority === "high" ? (
-                    <span className="mt-1 size-1.5 shrink-0 rounded-full bg-destructive" />
+                    <Badge variant="error" size="sm" className="shrink-0">
+                      {tk(lang, "Tinggi", "High")}
+                    </Badge>
                   ) : null}
                 </div>
                 {todo.prompt !== todo.title ? (
@@ -341,62 +348,59 @@ export function KanbanTodoColumn({
                 ) : null}
                 <div className="mt-2 flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                   <span className="flex min-w-0 items-center gap-1.5 truncate">
-                    <span className="truncate">{`${todo.projectTitle} · ${shortenHost(todo.hostLabel)}`}</span>
+                    <span className="truncate">{todo.projectTitle}</span>
+                    <span className="shrink-0 text-placeholder">{shortenHost(todo.hostLabel)}</span>
                     {todo.useWorktree ? (
-                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0.5 text-[10px] font-medium text-primary">
-                        <GitBranchIcon className="size-2.5" />
+                      <Badge variant="secondary" size="sm" className="gap-0.5 font-normal">
+                        <GitBranchIcon aria-hidden="true" className="size-2.5" />
                         {"WT"}
-                      </span>
+                      </Badge>
                     ) : null}
                     {todo.pipeline ? (
-                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-info/12 px-1 py-0.5 text-[10px] font-medium text-info">
+                      <Badge variant="info" size="sm" className="font-mono font-normal">
                         {(pipelineColumns?.length ? pipelineColumns : DEFAULT_PIPELINE_COLUMNS)
                           .filter((c) => c.visible && todo.pipeline?.stages[c.id]?.enabled !== false)
                           .map((c) => stageShortCode(c.id, pipelineColumns))
                           .join("→")}
-                      </span>
+                      </Badge>
                     ) : null}
                     {todo.pipeline?.direct ? (
-                      <span className="inline-flex shrink-0 items-center rounded bg-success/12 px-1 py-0.5 text-[10px] font-semibold text-success">
-                        {"DIRECT"}
-                      </span>
+                      <Badge variant="success" size="sm">
+                        {tk(lang, "Direct", "Direct")}
+                      </Badge>
                     ) : null}
                     {modelTag ? (
-                      <span className="rounded bg-muted/70 px-1 py-0.5 font-mono text-[10px]">
+                      <span className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[10px]">
                         {modelTag}
                       </span>
                     ) : null}
                     {attCount > 0 ? (
-                      <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] font-medium text-primary">
+                      <Badge variant="secondary" size="sm" className="tabular-nums">
                         {tk(lang, `${attCount} file`, `${attCount} files`)}
-                      </span>
+                      </Badge>
                     ) : null}
                   </span>
-                  <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                    <button
-                      type="button"
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
                       aria-label={tk(lang, "Edit tugas", "Edit task")}
                       onClick={() => startEdit(todo)}
-                      className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                     >
-                      <PencilIcon className="size-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onLaunchTodo(todo)}
-                      className="inline-flex items-center gap-0.5 rounded-md bg-primary px-2 py-0.5 text-2xs font-medium text-primary-foreground hover:opacity-90"
-                    >
-                      <PlayIcon className="size-2.5" />
+                      <PencilIcon aria-hidden="true" className="size-3" />
+                    </Button>
+                    <Button size="xs" onClick={() => onLaunchTodo(todo)}>
+                      <PlayIcon aria-hidden="true" className="size-2.5" />
                       {tk(lang, "Jalankan", "Run")}
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-destructive"
                       aria-label={tk(lang, "Hapus todo", "Delete todo")}
                       onClick={() => onDeleteTodo(todo.id)}
-                      className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
                     >
-                      <Trash2Icon className="size-3" />
-                    </button>
+                      <Trash2Icon aria-hidden="true" className="size-3" />
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -405,9 +409,12 @@ export function KanbanTodoColumn({
         })}
 
         {visibleTodos.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
-            <span>
-              {tk(lang, "Belum ada tugas, tekan N untuk tambah", "No queued tasks, press N to add")}
+          <div className="flex flex-1 flex-col items-center justify-center gap-1.5 py-12 text-center text-xs text-muted-foreground">
+            <span>{tk(lang, "Belum ada tugas", "No queued tasks")}</span>
+            <span className="inline-flex items-center gap-1 text-2xs text-placeholder">
+              {tk(lang, "Tekan", "Press")}
+              <Kbd>N</Kbd>
+              {tk(lang, "untuk tambah", "to add one")}
             </span>
           </div>
         ) : null}

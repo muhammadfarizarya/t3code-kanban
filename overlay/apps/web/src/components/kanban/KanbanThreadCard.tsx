@@ -16,6 +16,7 @@ import {
 
 import { cn } from "~/lib/utils";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import type { KanbanCollection } from "./kanbanStorage";
@@ -26,6 +27,11 @@ import {
   stageLabel,
 } from "./kanbanThreebot";
 import { type EnrichedThread, extractCardSnippet, formatAge, formatModelTag } from "./kanbanTypes";
+import {
+  KANBAN_CARD_CLASS,
+  KANBAN_FLOATING_SURFACE_CLASS,
+  KANBAN_FOCUS_RING_CLASS,
+} from "./kanbanUiClasses";
 
 function formatElapsedCompact(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
@@ -58,11 +64,10 @@ function LiveElapsedBadge({
   const isLong = elapsedSec >= 600;
 
   return (
-    <span
-      className={cn(
-        "rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums",
-        isLong ? "bg-warning/15 text-warning" : "bg-info/12 text-info",
-      )}
+    <Badge
+      variant={isLong ? "warning" : "info"}
+      size="sm"
+      className="font-mono tabular-nums"
       aria-label={
         isLong
           ? tk(
@@ -80,7 +85,7 @@ function LiveElapsedBadge({
             `Slow ${formatElapsedCompact(elapsedSec)}`,
           )
         : formatElapsedCompact(elapsedSec)}
-    </span>
+    </Badge>
   );
 }
 
@@ -106,7 +111,8 @@ function CardIconAction({
             aria-label={label}
             onClick={onClick}
             className={cn(
-              "inline-flex items-center justify-center rounded-md p-1 transition-colors hover:bg-muted",
+              "inline-flex items-center justify-center rounded-md p-1 transition-colors hover:bg-accent",
+              KANBAN_FOCUS_RING_CLASS,
               className,
             )}
           />
@@ -208,28 +214,24 @@ export function KanbanThreadCard({
         if (!isEditing) onOpenFull(item);
       }}
       className={cn(
-        "group relative cursor-pointer rounded-xl border bg-card px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 hover:border-border/90 hover:shadow-sm",
+        KANBAN_CARD_CLASS,
+        "cursor-pointer px-3 py-2.5",
         isSelected
-          ? "border-primary bg-primary/5 ring-1 ring-primary"
-          : item.isError
-            ? "border-border/55 border-l-2 border-l-destructive"
-            : item.needsInput
-              ? "border-border/55 border-l-2 border-l-warning"
-              : item.isWorking
-                ? "border-border/55 border-l-2 border-l-info"
-                : hasGreenDoneCheck
-                  ? "border-border/55 border-l-2 border-l-success"
-                  : "border-border/55",
+          ? "border-ring bg-accent/45"
+          : "hover:border-border hover:bg-accent/25",
       )}
     >
       <div
-        className="absolute top-2 right-2 z-10 hidden items-center gap-0.5 rounded-lg border border-border/70 bg-popover/95 p-0.5 shadow-md ring-1 ring-border/30 backdrop-blur-xs group-hover:flex"
+        className={cn(
+          KANBAN_FLOATING_SURFACE_CLASS,
+          "absolute top-2 right-2 z-10 hidden items-center gap-0.5 p-0.5 group-hover:flex group-focus-within:flex",
+        )}
         onClick={(e) => e.stopPropagation()}
       >
         <CardIconAction
           label={tk(lang, "Buka tampilan penuh", "Open full thread")}
           onClick={() => onOpenFull(item)}
-          className="text-primary"
+          className="text-foreground"
         >
           <ArrowUpRightIcon className="size-3.5" />
         </CardIconAction>
@@ -237,7 +239,7 @@ export function KanbanThreadCard({
           <CardIconAction
             label={tk(lang, "Arsipkan", "Archive")}
             onClick={() => onSettle(item)}
-            className="text-success"
+            className="text-success-foreground"
           >
             <CheckIcon className="size-3.5" />
           </CardIconAction>
@@ -294,9 +296,10 @@ export function KanbanThreadCard({
                 type="button"
                 onClick={() => onToggleCollection(c.id, item.key)}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-2xs transition-colors",
+                  "inline-flex items-center gap-1 rounded-sm px-2 py-0.5 text-2xs transition-colors",
+                  KANBAN_FOCUS_RING_CLASS,
                   linked
-                    ? "bg-primary/15 font-medium text-foreground"
+                    ? "bg-accent font-medium text-foreground"
                     : "bg-card text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -309,11 +312,24 @@ export function KanbanThreadCard({
             type="button"
             aria-label={tk(lang, "Tutup menu grup", "Close tag menu")}
             onClick={onCloseTagMenu}
-            className="ml-auto text-2xs text-muted-foreground hover:text-foreground"
+            className={cn(
+              "ml-auto rounded-sm p-0.5 text-2xs text-muted-foreground hover:text-foreground",
+              KANBAN_FOCUS_RING_CLASS,
+            )}
           >
             <XIcon className="size-3" />
           </button>
         </div>
+      ) : null}
+
+      {item.thread.pinnedAt !== null && !isEditing ? (
+        <span
+          title={tk(lang, "Disematkan", "Pinned")}
+          aria-label={tk(lang, "Disematkan", "Pinned")}
+          className="pointer-events-none absolute top-2.5 right-2.5 z-[1] inline-flex items-center text-muted-foreground transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
+        >
+          <PinIcon aria-hidden="true" className="size-3" />
+        </span>
       ) : null}
 
       {isEditing ? (
@@ -337,14 +353,35 @@ export function KanbanThreadCard({
               onCancelRename();
             }
           }}
-          className="w-full rounded-md border border-primary/60 bg-background px-2 py-1 text-[13px] leading-snug font-medium text-foreground outline-none ring-1 ring-inset ring-primary/30"
+          className="w-full rounded-md border border-ring bg-background px-2 py-1 text-[13px] leading-snug font-medium text-foreground outline-none ring-2 ring-inset ring-ring/24"
         />
       ) : (
-        <div className="line-clamp-2 text-[13px] leading-snug font-medium text-card-foreground">
+        <div
+          className={cn(
+            "line-clamp-2 text-[13px] leading-snug font-medium text-card-foreground",
+            item.thread.pinnedAt !== null && "pr-5",
+          )}
+        >
           {item.isWorking ? (
-            <span className="mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-info align-middle" />
+            <span
+              aria-hidden="true"
+              className="mr-1.5 inline-block size-1.5 animate-status-pulse rounded-full bg-info align-middle"
+            />
+          ) : item.isError ? (
+            <span
+              aria-hidden="true"
+              className="mr-1.5 inline-block size-1.5 rounded-full bg-destructive align-middle"
+            />
+          ) : item.needsInput ? (
+            <span
+              aria-hidden="true"
+              className="mr-1.5 inline-block size-1.5 rounded-full bg-warning align-middle"
+            />
           ) : hasGreenDoneCheck ? (
-            <CircleCheckIcon className="mr-1.5 inline-block size-3.5 align-[-2px] text-success" />
+            <CircleCheckIcon
+              aria-hidden="true"
+              className="mr-1.5 inline-block size-3.5 align-[-2px] text-success"
+            />
           ) : null}
           {item.thread.title || tk(lang, "(Tanpa judul)", "(Untitled)")}
         </div>
@@ -357,20 +394,20 @@ export function KanbanThreadCard({
               className={cn(
                 "truncate",
                 snippet.tone === "error"
-                  ? "text-destructive/90"
+                  ? "text-destructive-foreground"
                   : snippet.tone === "warning"
-                    ? "text-warning"
+                    ? "text-warning-foreground"
                     : snippet.tone === "primary"
-                      ? "text-primary/90"
-                      : "text-muted-foreground/80",
+                      ? "text-foreground/85"
+                      : "text-muted-foreground",
               )}
             >
               {snippet.text}
             </span>
           ) : null}
           {nonDefaultBranch ? (
-            <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-2xs text-muted-foreground/75">
-              <GitBranchIcon className="size-2.5" />
+            <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-2xs text-muted-foreground">
+              <GitBranchIcon aria-hidden="true" className="size-2.5" />
               {nonDefaultBranch}
             </span>
           ) : null}
@@ -383,7 +420,7 @@ export function KanbanThreadCard({
             <>
               <span
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase",
+                  "inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[10px] font-medium",
                   columnColorClasses(
                     stageBadge.color ??
                       (stageBadge.stage === "plan"
@@ -399,15 +436,15 @@ export function KanbanThreadCard({
                 {stageBadge.label ?? stageLabel(stageBadge.stage, lang)}
               </span>
               {stageBadge.direct ? (
-                <span className="inline-flex items-center rounded-md bg-success/12 px-1.5 py-0.5 text-[10px] font-semibold text-success">
-                  {"DIRECT"}
-                </span>
+                <Badge variant="success" size="sm">
+                  {tk(lang, "Direct", "Direct")}
+                </Badge>
               ) : null}
               {stageBadge.botName ? (
-                <span className="inline-flex items-center gap-0.5 rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] text-foreground/85">
-                  <BotIcon className="size-2.5 opacity-75" />
+                <Badge variant="secondary" size="sm" className="gap-1 font-normal">
+                  <BotIcon aria-hidden="true" className="size-2.5" />
                   {stageBadge.botName}
-                </span>
+                </Badge>
               ) : null}
               {stageBadge.onAdvance && stageBadge.nextLabel ? (
                 <button
@@ -416,10 +453,13 @@ export function KanbanThreadCard({
                     e.stopPropagation();
                     stageBadge.onAdvance?.();
                   }}
-                  className="ml-auto inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-background/85 px-1.5 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary"
+                  className={cn(
+                    "ml-auto inline-flex items-center gap-0.5 rounded-sm border border-border bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-accent",
+                    KANBAN_FOCUS_RING_CLASS,
+                  )}
                 >
                   <span>{stageBadge.nextLabel}</span>
-                  <ArrowRightIcon className="size-2.5" />
+                  <ArrowRightIcon aria-hidden="true" className="size-2.5" />
                 </button>
               ) : null}
             </>
@@ -427,9 +467,13 @@ export function KanbanThreadCard({
           {linkedCols.map((c) => (
             <span
               key={c.id}
-              className="inline-flex items-center gap-1 rounded-md bg-muted/70 px-1.5 py-0.5 text-2xs text-muted-foreground"
+              className="inline-flex items-center gap-1 rounded-sm bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground"
             >
-              <span className="size-1.5 rounded-full" style={{ backgroundColor: c.color }} />
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: c.color }}
+              />
               {c.name}
             </span>
           ))}
@@ -439,45 +483,45 @@ export function KanbanThreadCard({
       <div className="mt-2 flex items-center justify-between gap-2 text-2xs text-muted-foreground">
         <span className="flex min-w-0 items-center gap-1.5 truncate">
           <span
+            aria-hidden="true"
             className="size-1.5 shrink-0 rounded-full"
             style={{ backgroundColor: item.projectColor }}
           />
           <span className="truncate">{item.projectTitle}</span>
-          <span className="shrink-0 opacity-60">· {item.shortHost}</span>
-          <span className="shrink-0 opacity-60">· {formatAge(item.ageHours, lang)}</span>
+          <span className="shrink-0 text-placeholder">{item.shortHost}</span>
+          <span className="shrink-0 tabular-nums text-placeholder">
+            {formatAge(item.ageHours, lang)}
+          </span>
         </span>
         <span className="flex shrink-0 items-center gap-1">
-          {item.isWorking && runStartedAt ? (
-            <LiveElapsedBadge startedAtIso={runStartedAt} lang={lang} />
-          ) : item.isError ? (
-            <span className="rounded-md bg-destructive/12 px-1.5 py-0.5 font-medium text-destructive">
-              {tk(lang, "Gagal", "Failed")}
-            </span>
-          ) : item.needsInput ? (
-            <span className="rounded-md bg-warning/12 px-1.5 py-0.5 font-medium text-warning">
-              {tk(lang, "Input", "Input")}
-            </span>
-          ) : hasGreenDoneCheck ? (
-            <span className="inline-flex items-center gap-0.5 rounded-md bg-success/12 px-1.5 py-0.5 font-medium text-success">
-              <CircleCheckIcon className="size-2.5" />
-              {item.isUnseenDone
-                ? tk(lang, "Selesai", "Done")
-                : tk(lang, "Belum dibaca", "Unread")}
+          {modelTag ? (
+            <span className="hidden rounded-sm bg-muted px-1 py-0.5 font-mono text-[10px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 xl:inline">
+              {modelTag}
             </span>
           ) : null}
           {item.openPrCount > 0 ? (
-            <span className="inline-flex items-center gap-0.5 rounded-md bg-warning/12 px-1.5 py-0.5 font-medium text-warning">
-              <PullRequestGlyph.pullRequest className="size-2.5" />
+            <Badge variant="warning" size="sm" className="gap-0.5 tabular-nums">
+              <PullRequestGlyph.pullRequest aria-hidden="true" className="size-2.5" />
               {item.openPrCount}
-            </span>
+            </Badge>
           ) : null}
-          {item.thread.pinnedAt !== null ? (
-            <PinIcon className="size-2.5 text-muted-foreground/80" />
-          ) : null}
-          {modelTag ? (
-            <span className="hidden rounded bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 xl:inline">
-              {modelTag}
-            </span>
+          {item.isWorking && runStartedAt ? (
+            <LiveElapsedBadge startedAtIso={runStartedAt} lang={lang} />
+          ) : item.isError ? (
+            <Badge variant="error" size="sm">
+              {tk(lang, "Gagal", "Failed")}
+            </Badge>
+          ) : item.needsInput ? (
+            <Badge variant="warning" size="sm">
+              {tk(lang, "Input", "Input")}
+            </Badge>
+          ) : hasGreenDoneCheck ? (
+            <Badge variant="success" size="sm" className="gap-0.5">
+              <CircleCheckIcon aria-hidden="true" className="size-2.5" />
+              {item.isUnseenDone
+                ? tk(lang, "Selesai", "Done")
+                : tk(lang, "Belum dibaca", "Unread")}
+            </Badge>
           ) : null}
         </span>
       </div>

@@ -1,7 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   BotIcon,
-  CheckCircle2Icon,
   ChevronDownIcon,
   ChevronUpIcon,
   FileTextIcon,
@@ -11,6 +10,8 @@ import {
 import { type DragEvent, type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { Badge } from "../ui/badge";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { KanbanBotPicker } from "./KanbanBotPicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
@@ -30,6 +31,12 @@ import {
 } from "./kanbanThreebot";
 import { KanbanTodoColumn, type KanbanTodoEditPatch } from "./KanbanTodoColumn";
 import { type EnrichedThread, formatModelTag } from "./kanbanTypes";
+import {
+  KANBAN_COLUMN_CLASS,
+  KANBAN_FOCUS_RING_CLASS,
+  KANBAN_TOGGLE_SM_CLASS,
+  KANBAN_TOGGLE_XS_CLASS,
+} from "./kanbanUiClasses";
 
 export type PipelineColumnId = string;
 
@@ -122,21 +129,49 @@ function StageColumnHeader({
   };
 
   return (
-    <div className="flex shrink-0 flex-col gap-1.5 border-b border-border/50 px-3 pt-3 pb-2.5">
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex shrink-0 flex-col gap-1.5 px-3.5 pt-3 pb-2.5">
+      <div className="flex items-center justify-between gap-1.5">
         <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold tracking-tight text-foreground">
           <span
+            aria-hidden="true"
             className={cn(
-              "inline-flex size-5 shrink-0 items-center justify-center rounded-md",
+              "inline-flex size-5 shrink-0 items-center justify-center rounded-md border",
               palette.badge,
             )}
           >
             <PipelineStageIcon stage={stage} className="size-3" />
           </span>
           <span className="truncate">{column.label}</span>
-          <span className="rounded-md bg-background/80 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
+          <Badge variant="outline" size="sm" className="tabular-nums">
             {count}
-          </span>
+          </Badge>
+          {botLabel || modelTag ? (
+            <Tooltip>
+              <TooltipTrigger
+                delay={250}
+                closeDelay={80}
+                render={
+                  <button
+                    type="button"
+                    onClick={() => setConfigOpen((v) => !v)}
+                    className={cn(
+                      "inline-flex max-w-28 min-w-0 shrink items-center gap-1 truncate rounded-sm border border-border/70 bg-background/80 px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground transition-colors hover:text-foreground",
+                      KANBAN_FOCUS_RING_CLASS,
+                      !botLabel && "font-mono",
+                    )}
+                  />
+                }
+              >
+                {botLabel ? (
+                  <BotIcon aria-hidden="true" className="size-2.5 shrink-0 opacity-75" />
+                ) : null}
+                <span className="truncate">{botLabel || modelTag}</span>
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                {botLabel && modelTag ? `${botLabel} (${modelTag})` : botLabel || modelTag}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
           {column.autoAdvance ? (
             <Tooltip>
               <TooltipTrigger
@@ -144,7 +179,7 @@ function StageColumnHeader({
                 closeDelay={80}
                 render={
                   <span
-                    className="inline-flex shrink-0 items-center text-success"
+                    className="inline-flex shrink-0 items-center text-success-foreground"
                     aria-label={tk(
                       lang,
                       "Auto-advance saat Direct aktif",
@@ -173,26 +208,13 @@ function StageColumnHeader({
                     onClick={onEditPrompt}
                     aria-label={promptTooltip}
                     className={cn(
-                      "relative inline-flex size-6 items-center justify-center rounded-md border outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
-                      isPromptOverride
-                        ? "border-warning/40 bg-warning/10 text-warning hover:bg-warning/15"
-                        : hasCustomPrompt || hasSkills
-                          ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
-                          : "border-transparent text-muted-foreground hover:border-border/60 hover:bg-background/70 hover:text-foreground",
+                      "inline-flex size-6 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-background hover:text-foreground",
+                      KANBAN_FOCUS_RING_CLASS,
                     )}
                   />
                 }
               >
                 <FileTextIcon aria-hidden="true" className="size-3" />
-                {hasCustomPrompt || hasSkills ? (
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      "absolute top-1 right-1 size-1 rounded-full",
-                      isPromptOverride ? "bg-warning" : "bg-primary",
-                    )}
-                  />
-                ) : null}
               </TooltipTrigger>
               <TooltipPopup side="top">{promptTooltip}</TooltipPopup>
             </Tooltip>
@@ -208,10 +230,11 @@ function StageColumnHeader({
                   aria-expanded={configOpen}
                   aria-label={configTooltip}
                   className={cn(
-                    "inline-flex h-6 items-center gap-0.5 rounded-md border px-1.5 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
+                    "inline-flex h-6 items-center gap-0.5 rounded-md border px-1.5 transition-colors",
+                    KANBAN_FOCUS_RING_CLASS,
                     configOpen
-                      ? "border-primary/40 bg-primary/10 text-primary"
-                      : "border-border/60 bg-background/70 text-muted-foreground hover:text-foreground",
+                      ? "border-ring bg-accent text-foreground"
+                      : "border-border bg-background text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                   )}
                 />
               }
@@ -228,26 +251,9 @@ function StageColumnHeader({
         </div>
       </div>
 
-      {/* Compact summary chips when config drawer is closed */}
-      {!configOpen ? (
-        <button
-          type="button"
-          onClick={() => setConfigOpen(true)}
-          className="flex min-w-0 flex-wrap items-center gap-1 text-left text-[10px] text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <span className="inline-flex max-w-full items-center gap-1 truncate rounded bg-background/75 px-1.5 py-0.5">
-            <BotIcon className="size-2.5 shrink-0 opacity-75" />
-            <span className="truncate">{botLabel || tk(lang, "Tanpa Bot", "No Bot")}</span>
-          </span>
-          <span className="truncate rounded bg-muted/70 px-1.5 py-0.5 font-mono">
-            {modelTag || tk(lang, "Default model", "Default model")}
-          </span>
-          <span className="rounded bg-muted/50 px-1 py-0.5 font-mono opacity-75">
-            {config.interactionMode}
-          </span>
-        </button>
-      ) : (
-        <div className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card/90 p-2">
+      {/* Config drawer shown only when toggled open */}
+      {configOpen ? (
+        <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-2 shadow-xs/5">
           <div className="flex items-center gap-1.5">
             <KanbanBotPicker
               lang={lang}
@@ -271,26 +277,25 @@ function StageColumnHeader({
           </div>
           <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
             <span>{tk(lang, "Mode tahap:", "Stage mode:")}</span>
-            <div className="inline-flex rounded bg-muted/60 p-0.5">
+            <ToggleGroup
+              aria-label={tk(lang, "Mode tahap", "Stage mode")}
+              variant="segmented"
+              size="segmented"
+              value={[config.interactionMode]}
+              onValueChange={(values) => {
+                const next = values[0];
+                if (next === "plan" || next === "default") onUpdate({ interactionMode: next });
+              }}
+            >
               {(["plan", "default"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => onUpdate({ interactionMode: m })}
-                  className={cn(
-                    "rounded px-1.5 py-0.5 font-mono transition-colors",
-                    config.interactionMode === m
-                      ? "bg-card font-semibold text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
+                <Toggle key={m} value={m} className={cn(KANBAN_TOGGLE_XS_CLASS, "font-mono")}>
                   {m}
-                </button>
+                </Toggle>
               ))}
-            </div>
+            </ToggleGroup>
           </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
@@ -323,8 +328,12 @@ export function KanbanPipelineView({
   onLaunchTodo,
   renderCard,
 }: KanbanPipelineViewProps) {
+  const [doneMode, setDoneMode] = useState<"done" | "archived">("done");
   const visibleStageColumns = getOrderedStageColumns(pipelineDefaults, { visibleOnly: true });
   const totalTrackCount = visibleStageColumns.length + (showTodoColumn ? 1 : 0) + 1;
+  const doneOnlyItems = doneItems.filter((item) => item.column !== "archived");
+  const archivedOnlyItems = doneItems.filter((item) => item.column === "archived");
+  const displayedDoneItems = doneMode === "done" ? doneOnlyItems : archivedOnlyItems;
 
   return (
     <div
@@ -381,8 +390,8 @@ export function KanbanPipelineView({
             onDragLeave={() => onSetDragOverCol(null)}
             onDrop={(e) => onDropOnColumn(e, col.id)}
             className={cn(
-              "flex min-h-0 min-w-0 w-full flex-col rounded-2xl border bg-muted/25 transition-colors",
-              dragOverCol === col.id ? palette.activeBorder : "border-border/55",
+              KANBAN_COLUMN_CLASS,
+              dragOverCol === col.id && palette.activeBorder,
             )}
           >
             <StageColumnHeader
@@ -395,7 +404,7 @@ export function KanbanPipelineView({
               onUpdate={(patch) => onUpdateStageDefault(col.id, patch)}
               onEditPrompt={onEditColumnPrompt ? () => onEditColumnPrompt(col.id) : undefined}
             />
-            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5">
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
               {items.map((item) => renderCard(item, col.id))}
               {items.length === 0 ? (
                 <div className="flex flex-1 items-center justify-center px-3 py-12 text-center text-xs text-muted-foreground/70">
@@ -411,7 +420,7 @@ export function KanbanPipelineView({
         );
       })}
 
-      {/* Final Column: Done */}
+      {/* Final Column: Done / Archived */}
       <section
         onDragOver={(e) => {
           e.preventDefault();
@@ -420,24 +429,38 @@ export function KanbanPipelineView({
         onDragLeave={() => onSetDragOverCol(null)}
         onDrop={(e) => onDropOnColumn(e, "done")}
         className={cn(
-          "flex min-h-0 min-w-0 w-full flex-col rounded-2xl border bg-muted/25 transition-colors",
-          dragOverCol === "done" ? "border-success ring-1 ring-success" : "border-border/55",
+          KANBAN_COLUMN_CLASS,
+          dragOverCol === "done" && "border-success ring-1 ring-success",
         )}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3.5 pt-3 pb-2.5">
-          <span className="flex items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
-            <CheckCircle2Icon className="size-3.5 text-success" />
-            {tk(lang, "Selesai", "Done")}
-            <span className="rounded-md bg-success/12 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-success">
-              {doneItems.length}
-            </span>
-          </span>
+        <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
+          <ToggleGroup
+            aria-label={tk(lang, "Mode kolom selesai", "Completed column mode")}
+            variant="segmented"
+            size="segmented"
+            value={[doneMode]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next === "done" || next === "archived") setDoneMode(next);
+            }}
+          >
+            <Toggle value="done" className={KANBAN_TOGGLE_SM_CLASS}>
+              <span>{tk(lang, "Selesai", "Done")}</span>
+              <span className="tabular-nums opacity-70">{doneOnlyItems.length}</span>
+            </Toggle>
+            <Toggle value="archived" className={KANBAN_TOGGLE_SM_CLASS}>
+              <span>{tk(lang, "Arsip", "Archived")}</span>
+              <span className="tabular-nums opacity-70">{archivedOnlyItems.length}</span>
+            </Toggle>
+          </ToggleGroup>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5">
-          {doneItems.map((item) => renderCard(item))}
-          {doneItems.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
-              {tk(lang, "Belum ada tugas selesai", "No finished tasks yet")}
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
+          {displayedDoneItems.map((item) => renderCard(item))}
+          {displayedDoneItems.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground">
+              {doneMode === "done"
+                ? tk(lang, "Belum ada tugas selesai", "No finished tasks yet")
+                : tk(lang, "Tidak ada arsip 7 hari terakhir", "No archived threads in 7d")}
             </div>
           ) : null}
         </div>

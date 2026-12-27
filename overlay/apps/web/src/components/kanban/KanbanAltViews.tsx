@@ -4,9 +4,11 @@ import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { PencilIcon, PlusIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { type EnrichedThread, type ProjectSummaryEntry, formatAge } from "./kanbanTypes";
+import { KANBAN_CARD_CLASS, KANBAN_FOCUS_RING_CLASS } from "./kanbanUiClasses";
 
 export interface KanbanProjectsViewProps {
   readonly lang: KanbanLang;
@@ -43,48 +45,49 @@ export function KanbanProjectsView({
           return (
             <section
               key={proj.key}
-              className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-2xs"
+              className={cn(KANBAN_CARD_CLASS, "flex flex-col gap-2.5 p-3.5")}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <span
-                    className="size-2.5 shrink-0 rounded-full"
+                    aria-hidden="true"
+                    className="size-2 shrink-0 rounded-full"
                     style={{ backgroundColor: proj.color }}
                   />
                   <span className="truncate text-sm font-semibold text-foreground">
                     {proj.title}
                   </span>
-                  <span className="rounded-full bg-muted px-2 py-0.5 text-2xs text-muted-foreground">
+                  <Badge variant="secondary" size="sm" className="font-normal">
                     {proj.shortHost}
-                  </span>
+                  </Badge>
                 </div>
                 <Button
                   size="xs"
                   variant="ghost"
                   onClick={() => onNewThread(scopeProjectRef(proj.environmentId, proj.projectId))}
                 >
-                  <PlusIcon className="size-3" />
+                  <PlusIcon aria-hidden="true" className="size-3" />
                   {tk(lang, "Thread baru", "New thread")}
                 </Button>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
                 {runCnt > 0 ? (
-                  <span className="rounded-full bg-info/15 px-2 py-0.5 font-medium text-info">
+                  <Badge variant="info" size="sm" className="tabular-nums">
                     {tk(lang, `Berjalan ${runCnt}`, `Running ${runCnt}`)}
-                  </span>
+                  </Badge>
                 ) : null}
                 {prCnt > 0 ? (
-                  <span className="rounded-full bg-warning/15 px-2 py-0.5 font-medium text-warning">
+                  <Badge variant="warning" size="sm" className="tabular-nums">
                     {`Open PR ${prCnt}`}
-                  </span>
+                  </Badge>
                 ) : null}
                 {errCnt > 0 ? (
-                  <span className="rounded-full bg-destructive/15 px-2 py-0.5 font-medium text-destructive">
+                  <Badge variant="error" size="sm" className="tabular-nums">
                     {tk(lang, `Perhatian ${errCnt}`, `Attention ${errCnt}`)}
-                  </span>
+                  </Badge>
                 ) : null}
-                <span>
+                <span className="tabular-nums">
                   {tk(lang, `${proj.items.length} aktif`, `${proj.items.length} active`)}
                 </span>
               </div>
@@ -102,8 +105,8 @@ export function KanbanProjectsView({
                         if (!isEditingRow) onOpenFull(item);
                       }}
                       className={cn(
-                        "group/proj-row flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-1.5 text-xs transition-colors hover:text-primary",
-                        previewKey === item.key ? "bg-primary/10 text-primary" : "",
+                        "group/proj-row flex cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-xs transition-colors hover:bg-accent/55 hover:text-foreground",
+                        previewKey === item.key ? "bg-accent text-foreground" : "",
                       )}
                     >
                       {isEditingRow ? (
@@ -126,14 +129,23 @@ export function KanbanProjectsView({
                               onCancelRename();
                             }
                           }}
-                          className="min-w-0 flex-1 rounded border border-primary/60 bg-background px-1.5 py-0.5 text-xs font-medium text-foreground outline-none"
+                          className={cn(
+                            "min-w-0 flex-1 rounded-md border border-ring bg-background px-1.5 py-0.5 text-xs font-medium text-foreground",
+                            KANBAN_FOCUS_RING_CLASS,
+                          )}
                         />
                       ) : (
                         <span className="flex min-w-0 items-center gap-1.5 truncate">
                           {item.isWorking ? (
-                            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-info" />
+                            <span
+                              aria-hidden="true"
+                              className="size-1.5 shrink-0 animate-status-pulse rounded-full bg-info"
+                            />
                           ) : item.isError || item.needsInput ? (
-                            <span className="size-1.5 shrink-0 rounded-full bg-warning" />
+                            <span
+                              aria-hidden="true"
+                              className="size-1.5 shrink-0 rounded-full bg-warning"
+                            />
                           ) : null}
                           <span className="truncate font-medium">{item.thread.title}</span>
                         </span>
@@ -143,16 +155,17 @@ export function KanbanProjectsView({
                         onClick={(e) => e.stopPropagation()}
                       >
                         {!isEditingRow ? (
-                          <button
-                            type="button"
+                          <Button
+                            size="icon-tiny"
+                            variant="ghost-muted"
                             aria-label={tk(lang, "Ubah nama thread", "Rename thread")}
                             onClick={() => onStartRename(item.key)}
-                            className="hidden rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground group-hover/proj-row:inline-flex"
+                            className="hidden group-hover/proj-row:inline-flex"
                           >
-                            <PencilIcon className="size-3" />
-                          </button>
+                            <PencilIcon aria-hidden="true" className="size-3" />
+                          </Button>
                         ) : null}
-                        <span className="text-2xs text-muted-foreground">
+                        <span className="text-2xs tabular-nums text-muted-foreground">
                           {formatAge(item.ageHours, lang)}
                         </span>
                       </span>
@@ -205,13 +218,13 @@ export function KanbanListView({
 }: KanbanListViewProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xs/5">
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
-          <span className="text-muted-foreground">
+          <span className="tabular-nums text-muted-foreground">
             {tk(
               lang,
-              `${items.length} aktif · ${selectedKeys.size} dipilih`,
-              `${items.length} active · ${selectedKeys.size} selected`,
+              `${items.length} aktif, ${selectedKeys.size} dipilih`,
+              `${items.length} active, ${selectedKeys.size} selected`,
             )}
           </span>
           <div className="flex items-center gap-1.5">
@@ -241,15 +254,21 @@ export function KanbanListView({
                   if (!isEditingRow) onOpenFull(item);
                 }}
                 className={cn(
-                  "group/list-row grid cursor-pointer grid-cols-[24px_minmax(0,1.6fr)_160px_80px_112px] items-center gap-3 px-3.5 py-2 text-xs hover:bg-muted/40",
-                  previewKey === item.key ? "bg-primary/10" : "",
+                  "group/list-row grid cursor-pointer grid-cols-[24px_minmax(0,1.6fr)_180px_72px_108px] items-center gap-3 px-3.5 py-2 text-xs transition-colors hover:bg-accent/45",
+                  previewKey === item.key ? "bg-accent" : "",
                 )}
               >
                 <input
                   type="checkbox"
+                  aria-label={tk(
+                    lang,
+                    `Pilih ${item.thread.title || "thread"}`,
+                    `Select ${item.thread.title || "thread"}`,
+                  )}
                   checked={checked}
                   onClick={(e) => e.stopPropagation()}
                   onChange={() => onToggleSelectKey(item.key)}
+                  className={cn("size-3.5 rounded accent-primary", KANBAN_FOCUS_RING_CLASS)}
                 />
                 {isEditingRow ? (
                   <input
@@ -271,37 +290,38 @@ export function KanbanListView({
                         onCancelRename();
                       }
                     }}
-                    className="min-w-0 rounded border border-primary/60 bg-background px-1.5 py-0.5 text-xs font-medium text-foreground outline-none"
+                    className={cn(
+                      "min-w-0 rounded-md border border-ring bg-background px-1.5 py-0.5 text-xs font-medium text-foreground",
+                      KANBAN_FOCUS_RING_CLASS,
+                    )}
                   />
                 ) : (
                   <span className="truncate font-medium text-foreground">{item.thread.title}</span>
                 )}
-                <span className="flex items-center gap-1.5 truncate text-muted-foreground">
+                <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-foreground">
                   <span
-                    className="size-2 shrink-0 rounded-full"
+                    aria-hidden="true"
+                    className="size-1.5 shrink-0 rounded-full"
                     style={{ backgroundColor: item.projectColor }}
                   />
-                  {`${item.projectTitle} · ${item.shortHost}`}
+                  <span className="truncate">{item.projectTitle}</span>
+                  <span className="shrink-0 text-2xs text-placeholder">{item.shortHost}</span>
                 </span>
-                <span className="text-right text-muted-foreground">
+                <span className="text-right tabular-nums text-muted-foreground">
                   {formatAge(item.ageHours, lang)}
                 </span>
                 <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                  <button
-                    type="button"
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
                     aria-label={tk(lang, "Ubah nama thread", "Rename thread")}
                     onClick={() => onStartRename(item.key)}
-                    className="rounded border border-border p-1 text-muted-foreground hover:text-foreground"
                   >
-                    <PencilIcon className="size-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSettle(item)}
-                    className="rounded border border-border px-2 py-0.5 text-2xs hover:border-success hover:text-success"
-                  >
+                    <PencilIcon aria-hidden="true" className="size-3" />
+                  </Button>
+                  <Button size="xs" variant="outline" onClick={() => onSettle(item)}>
                     {tk(lang, "Arsip", "Archive")}
-                  </button>
+                  </Button>
                 </div>
               </div>
             );

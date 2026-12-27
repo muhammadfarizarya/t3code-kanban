@@ -26,6 +26,7 @@ export interface PipelineColumnMeta {
   readonly isBuiltIn?: boolean | undefined;
   readonly autoAdvance?: boolean | undefined;
   readonly customPrompt?: string | undefined;
+  readonly replaceDefaultPrompt?: boolean | undefined;
   readonly customSkillSlugs?: readonly string[] | undefined;
   readonly customSkillText?: string | undefined;
 }
@@ -241,6 +242,9 @@ export function normalizePipelineDefaults(
             ? col.autoAdvance
             : (builtInDefault?.autoAdvance ?? true),
         ...(typeof col.customPrompt === "string" ? { customPrompt: col.customPrompt } : {}),
+        ...(typeof col.replaceDefaultPrompt === "boolean"
+          ? { replaceDefaultPrompt: col.replaceDefaultPrompt }
+          : {}),
         ...(Array.isArray(col.customSkillSlugs)
           ? { customSkillSlugs: col.customSkillSlugs.filter((s) => typeof s === "string") }
           : {}),
@@ -590,6 +594,34 @@ function buildPlanModeTemplate(lang: KanbanLang): string {
   );
 }
 
+export function getDefaultStageDirectiveTemplate(
+  stage: PipelineStageId,
+  lang: KanbanLang = "en",
+  label?: string,
+): string {
+  if (stage === "plan") return buildPlanModeTemplate(lang);
+  if (stage === "code") {
+    return tk(
+      lang,
+      "Sekarang lanjutkan ke tahap **Execute** berdasarkan rencana yang sudah dibahas. Terapkan perubahan langsung di repo ini dan verifikasi hasilnya.",
+      "Now proceed to **Execute** based on the agreed plan. Apply the changes directly in this repository and verify them.",
+    );
+  }
+  if (stage === "review") {
+    return tk(
+      lang,
+      "Sekarang lakukan code review mendalam (read-only, jangan ubah file) terhadap seluruh perubahan dari tahap sebelumnya. Laporkan temuan konkret, potensi bug/edge-case, keamanan, dan saran perbaikan singkat.",
+      "Now perform a thorough read-only code review (do not modify files) of all changes from previous stages. Report concrete findings, potential bugs/edge cases, security risks, and concise improvement suggestions.",
+    );
+  }
+  const displayLabel = label ?? stage.replace(/^custom:/, "");
+  return tk(
+    lang,
+    `Sekarang lanjutkan ke tahap **${displayLabel}** berdasarkan hasil perubahan sebelumnya. Laporkan temuan atau hasil verifikasi secara ringkas dan jelas.`,
+    `Now proceed to the **${displayLabel}** stage based on the previous changes. Report findings or verification results concisely and clearly.`,
+  );
+}
+
 function buildStageTaskDirective(
   stage: PipelineStageId,
   isInitialTurn: boolean,
@@ -598,6 +630,9 @@ function buildStageTaskDirective(
   columnMeta?: PipelineColumnMeta | null,
 ): string {
   const customPrompt = columnMeta?.customPrompt?.trim() ?? "";
+  if (columnMeta?.replaceDefaultPrompt && customPrompt) {
+    return isInitialTurn ? [customPrompt, basePrompt].filter(Boolean).join("\n\n") : customPrompt;
+  }
   if (stage === "plan") {
     const template = buildPlanModeTemplate(lang);
     return isInitialTurn

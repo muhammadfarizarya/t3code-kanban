@@ -4,13 +4,15 @@ import {
   CheckCircle2Icon,
   ChevronDownIcon,
   ChevronUpIcon,
+  FileTextIcon,
   SlidersHorizontalIcon,
-  SparklesIcon,
   ZapIcon,
 } from "lucide-react";
 import { type DragEvent, type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { KanbanBotPicker } from "./KanbanBotPicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker } from "./KanbanModelPicker";
 import { PipelineStageIcon } from "./KanbanPipelinePicker";
@@ -21,6 +23,7 @@ import {
   type PipelineStageConfig,
   type PipelineStageId,
   type ThreebotBotProfile,
+  type ThreebotBotSkill,
   columnColorClasses,
   getOrderedStageColumns,
   stageDefaultInteractionMode,
@@ -39,11 +42,14 @@ export interface KanbanPipelineViewProps {
     stage: PipelineStageId,
     patch: Partial<PipelineStageConfig>,
   ) => void;
+  readonly onEditColumnPrompt?: (stage: PipelineStageId) => void;
   readonly todoCategory: TodoColumnFilter;
   readonly onChangeTodoCategory: (cat: TodoColumnFilter) => void;
   readonly totalTodoCount: number;
   readonly highPriorityCount: number;
   readonly visibleTodos: readonly KanbanTodoItem[];
+  readonly projectWorkspaceRoots?: ReadonlyMap<string, string>;
+  readonly threebotSkills?: readonly ThreebotBotSkill[];
   readonly showTodoColumn: boolean;
   readonly onCollapseTodo: () => void;
   readonly stageItems: Readonly<Record<PipelineStageId, readonly EnrichedThread[]>>;
@@ -67,6 +73,7 @@ function StageColumnHeader({
   environmentId,
   bots,
   onUpdate,
+  onEditPrompt,
 }: {
   readonly lang: KanbanLang;
   readonly column: PipelineColumnMeta;
@@ -75,16 +82,29 @@ function StageColumnHeader({
   readonly environmentId: EnvironmentId | null;
   readonly bots: readonly ThreebotBotProfile[];
   readonly onUpdate: (patch: Partial<PipelineStageConfig>) => void;
+  readonly onEditPrompt?: (() => void) | undefined;
 }) {
   const [configOpen, setConfigOpen] = useState(false);
   const stage = column.id;
   const selectedBot = config.botSlug ? bots.find((b) => b.slug === config.botSlug) ?? null : null;
   const botLabel = selectedBot?.name ?? config.botName ?? null;
   const modelTag = formatModelTag(config.modelSelection?.model ?? "");
-  const hasExtras =
-    Boolean(column.customPrompt?.trim()) ||
-    Boolean(column.customSkillText?.trim()) ||
-    (column.customSkillSlugs?.length ?? 0) > 0;
+  const hasCustomPrompt = Boolean(column.customPrompt?.trim());
+  const isPromptOverride = hasCustomPrompt && column.replaceDefaultPrompt === true;
+  const hasSkills =
+    Boolean(column.customSkillText?.trim()) || (column.customSkillSlugs?.length ?? 0) > 0;
+  const promptTooltip = isPromptOverride
+    ? tk(lang, "Ubah prompt (mengganti bawaan)", "Edit prompt (replaces default)")
+    : hasCustomPrompt
+      ? tk(lang, "Ubah prompt (tambahan kustom aktif)", "Edit prompt (custom instructions active)")
+      : hasSkills
+        ? tk(lang, "Ubah prompt (skill khusus aktif)", "Edit prompt (custom skill active)")
+        : tk(lang, "Ubah prompt kolom", "Edit column prompt");
+  const configTooltip = tk(
+    lang,
+    `Atur Bot & Model untuk kolom ${column.label}`,
+    `Configure Bot & Model for ${column.label} column`,
+  );
   const palette = columnColorClasses(column.color);
 
   const handleBotChange = (slug: string) => {
@@ -118,40 +138,94 @@ function StageColumnHeader({
             {count}
           </span>
           {column.autoAdvance ? (
-            <ZapIcon
-              className="size-3 shrink-0 text-success"
-              aria-label={tk(lang, "Auto-advance saat Direct aktif", "Auto-advances when Direct is on")}
-            />
-          ) : null}
-          {hasExtras ? (
-            <SparklesIcon
-              className="size-3 shrink-0 text-primary/80"
-              aria-label={tk(lang, "Memiliki prompt/skill khusus", "Has custom prompt/skill")}
-            />
+            <Tooltip>
+              <TooltipTrigger
+                delay={250}
+                closeDelay={80}
+                render={
+                  <span
+                    className="inline-flex shrink-0 items-center text-success"
+                    aria-label={tk(
+                      lang,
+                      "Auto-advance saat Direct aktif",
+                      "Auto-advances when Direct is on",
+                    )}
+                  />
+                }
+              >
+                <ZapIcon aria-hidden="true" className="size-3" />
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                {tk(lang, "Auto-advance saat Direct aktif", "Auto-advances when Direct is on")}
+              </TooltipPopup>
+            </Tooltip>
           ) : null}
         </span>
-        <button
-          type="button"
-          onClick={() => setConfigOpen((v) => !v)}
-          aria-label={tk(
-            lang,
-            `Atur Bot & Model default untuk kolom ${column.label}`,
-            `Configure default Bot & Model for ${column.label} column`,
-          )}
-          className={cn(
-            "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-2xs transition-colors",
-            configOpen
-              ? "border-primary/40 bg-primary/10 text-primary"
-              : "border-border/60 bg-background/70 text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <SlidersHorizontalIcon className="size-2.5" />
-          {configOpen ? (
-            <ChevronUpIcon className="size-2.5" />
-          ) : (
-            <ChevronDownIcon className="size-2.5" />
-          )}
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {onEditPrompt ? (
+            <Tooltip>
+              <TooltipTrigger
+                delay={200}
+                closeDelay={80}
+                render={
+                  <button
+                    type="button"
+                    onClick={onEditPrompt}
+                    aria-label={promptTooltip}
+                    className={cn(
+                      "relative inline-flex size-6 items-center justify-center rounded-md border outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
+                      isPromptOverride
+                        ? "border-warning/40 bg-warning/10 text-warning hover:bg-warning/15"
+                        : hasCustomPrompt || hasSkills
+                          ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
+                          : "border-transparent text-muted-foreground hover:border-border/60 hover:bg-background/70 hover:text-foreground",
+                    )}
+                  />
+                }
+              >
+                <FileTextIcon aria-hidden="true" className="size-3" />
+                {hasCustomPrompt || hasSkills ? (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "absolute top-1 right-1 size-1 rounded-full",
+                      isPromptOverride ? "bg-warning" : "bg-primary",
+                    )}
+                  />
+                ) : null}
+              </TooltipTrigger>
+              <TooltipPopup side="top">{promptTooltip}</TooltipPopup>
+            </Tooltip>
+          ) : null}
+          <Tooltip>
+            <TooltipTrigger
+              delay={200}
+              closeDelay={80}
+              render={
+                <button
+                  type="button"
+                  onClick={() => setConfigOpen((v) => !v)}
+                  aria-expanded={configOpen}
+                  aria-label={configTooltip}
+                  className={cn(
+                    "inline-flex h-6 items-center gap-0.5 rounded-md border px-1.5 outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring",
+                    configOpen
+                      ? "border-primary/40 bg-primary/10 text-primary"
+                      : "border-border/60 bg-background/70 text-muted-foreground hover:text-foreground",
+                  )}
+                />
+              }
+            >
+              <SlidersHorizontalIcon aria-hidden="true" className="size-2.5" />
+              {configOpen ? (
+                <ChevronUpIcon aria-hidden="true" className="size-2.5" />
+              ) : (
+                <ChevronDownIcon aria-hidden="true" className="size-2.5" />
+              )}
+            </TooltipTrigger>
+            <TooltipPopup side="top">{configTooltip}</TooltipPopup>
+          </Tooltip>
+        </div>
       </div>
 
       {/* Compact summary chips when config drawer is closed */}
@@ -174,29 +248,27 @@ function StageColumnHeader({
         </button>
       ) : (
         <div className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card/90 p-2">
-          <label className="flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/35 px-2 py-1 text-2xs">
-            <BotIcon className="size-3 shrink-0 text-muted-foreground" />
-            <select
-              value={config.botSlug ?? ""}
-              onChange={(e) => handleBotChange(e.currentTarget.value)}
-              className="min-w-0 flex-1 bg-transparent text-2xs font-medium text-foreground outline-none"
-            >
-              <option value="">{tk(lang, "Tanpa Bot (model saja)", "No Bot (model only)")}</option>
-              {bots.map((bot) => (
-                <option key={bot.slug} value={bot.slug}>
-                  {bot.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <KanbanModelPicker
-            lang={lang}
-            compact
-            environmentId={environmentId}
-            value={config.modelSelection}
-            onChange={(next) => onUpdate({ modelSelection: next })}
-            placement="bottom"
-          />
+          <div className="flex items-center gap-1.5">
+            <KanbanBotPicker
+              lang={lang}
+              bots={bots}
+              value={config.botSlug}
+              onChange={(bot) => handleBotChange(bot?.slug ?? "")}
+              compact
+              placement="bottom"
+              className="min-w-0 flex-1"
+            />
+            <div className="min-w-0 shrink-0">
+              <KanbanModelPicker
+                lang={lang}
+                compact
+                environmentId={environmentId}
+                value={config.modelSelection}
+                onChange={(next) => onUpdate({ modelSelection: next })}
+                placement="bottom"
+              />
+            </div>
+          </div>
           <div className="flex items-center justify-between gap-1 text-[10px] text-muted-foreground">
             <span>{tk(lang, "Mode tahap:", "Stage mode:")}</span>
             <div className="inline-flex rounded bg-muted/60 p-0.5">
@@ -229,11 +301,14 @@ export function KanbanPipelineView({
   bots,
   pipelineDefaults,
   onUpdateStageDefault,
+  onEditColumnPrompt,
   todoCategory,
   onChangeTodoCategory,
   totalTodoCount,
   highPriorityCount,
   visibleTodos,
+  projectWorkspaceRoots,
+  threebotSkills = [],
   showTodoColumn,
   onCollapseTodo,
   stageItems,
@@ -254,7 +329,7 @@ export function KanbanPipelineView({
   return (
     <div
       className="grid min-h-0 flex-1 gap-4 overflow-x-auto overflow-y-hidden p-4"
-      style={{ gridTemplateColumns: `repeat(${totalTrackCount}, minmax(17rem, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${totalTrackCount}, minmax(18.5rem, 1fr))` }}
     >
       {/* Column 1: Todo */}
       {showTodoColumn ? (
@@ -273,6 +348,8 @@ export function KanbanPipelineView({
           highPriorityCount={highPriorityCount}
           visibleTodos={visibleTodos}
           pipelineColumns={pipelineDefaults.columns}
+          projectWorkspaceRoots={projectWorkspaceRoots}
+          threebotSkills={threebotSkills}
           onOpenNewTask={onOpenNewTask}
           onCollapse={onCollapseTodo}
           onDragStartTodo={onDragStartTodo}
@@ -316,6 +393,7 @@ export function KanbanPipelineView({
               environmentId={defaultEnvironmentId}
               bots={bots}
               onUpdate={(patch) => onUpdateStageDefault(col.id, patch)}
+              onEditPrompt={onEditColumnPrompt ? () => onEditColumnPrompt(col.id) : undefined}
             />
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5">
               {items.map((item) => renderCard(item, col.id))}

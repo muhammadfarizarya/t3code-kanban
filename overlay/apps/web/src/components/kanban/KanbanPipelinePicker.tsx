@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { KanbanBotPicker } from "./KanbanBotPicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker } from "./KanbanModelPicker";
 import {
@@ -147,22 +148,16 @@ export function KanbanPipelinePicker({
                 <span className="truncate">{col.label}</span>
               </button>
 
-              <label className="inline-flex h-7 items-center gap-1 rounded-lg border border-border/70 bg-muted/35 px-2 text-2xs text-foreground">
-                <BotIcon className="size-3 shrink-0 text-muted-foreground" />
-                <select
-                  disabled={!cfg.enabled}
-                  value={cfg.botSlug ?? ""}
-                  onChange={(e) => handleSelectBot(stage, e.currentTarget.value)}
-                  className="max-w-32 bg-transparent text-2xs font-medium text-foreground outline-none disabled:cursor-not-allowed"
-                >
-                  <option value="">{tk(lang, "Tanpa Bot", "No Bot")}</option>
-                  {bots.map((bot) => (
-                    <option key={bot.slug} value={bot.slug}>
-                      {bot.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <KanbanBotPicker
+                lang={lang}
+                bots={bots}
+                value={cfg.botSlug}
+                disabled={!cfg.enabled}
+                onChange={(bot) => handleSelectBot(stage, bot?.slug ?? "")}
+                compact
+                placement="top"
+                className="w-36 shrink-0"
+              />
               {(() => {
                 const activeBot = cfg.botSlug ? bots.find((b) => b.slug === cfg.botSlug) ?? null : null;
                 if (!activeBot || (activeBot.skills.length === 0 && !activeBot.memory)) return null;

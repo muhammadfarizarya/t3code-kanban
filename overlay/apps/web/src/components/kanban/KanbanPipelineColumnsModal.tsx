@@ -16,8 +16,10 @@ import { useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { KanbanBotPicker } from "./KanbanBotPicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker } from "./KanbanModelPicker";
+import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
 import {
   PIPELINE_COLUMN_COLORS,
   PIPELINE_COLUMN_PRESETS,
@@ -30,12 +32,14 @@ import {
   columnColorClasses,
   createCustomPipelineColumn,
   createDefaultPipelineDefaults,
+  getDefaultStageDirectiveTemplate,
   stageDefaultInteractionMode,
 } from "./kanbanThreebot";
 
 export interface KanbanPipelineColumnsModalProps {
   readonly lang: KanbanLang;
   readonly environmentId: EnvironmentId | null;
+  readonly cwd?: string | null;
   readonly bots: readonly ThreebotBotProfile[];
   readonly allSkills: readonly ThreebotBotSkill[];
   readonly defaults: PipelineDefaults;
@@ -47,6 +51,7 @@ export interface KanbanPipelineColumnsModalProps {
 export function KanbanPipelineColumnsModal({
   lang,
   environmentId,
+  cwd = null,
   bots,
   allSkills,
   defaults,
@@ -74,7 +79,11 @@ export function KanbanPipelineColumnsModal({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      if (document.querySelector("[data-model-picker-content], [data-model-picker-option-menu]")) {
+      if (
+        document.querySelector(
+          "[data-model-picker-content], [data-model-picker-option-menu], [data-bot-picker-content]",
+        )
+      ) {
         return;
       }
       if (event.key === "Escape") onClose();
@@ -466,38 +475,27 @@ export function KanbanPipelineColumnsModal({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <label className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border/70 bg-background px-2">
-                          <BotIcon className="size-3 text-muted-foreground" />
-                          <select
-                            value={stageCfg.botSlug ?? ""}
-                            onChange={(e) => {
-                              const slug = e.currentTarget.value;
-                              if (!slug) {
-                                updateStage(col.id, { botSlug: null, botName: null });
-                                return;
-                              }
-                              const bot = bots.find((b) => b.slug === slug);
-                              if (!bot) return;
-                              updateStage(col.id, {
-                                botSlug: bot.slug,
-                                botName: bot.name,
-                                ...(bot.defaultModelSelection
-                                  ? { modelSelection: bot.defaultModelSelection }
-                                  : {}),
-                              });
-                            }}
-                            className="bg-transparent text-2xs font-medium text-foreground outline-none"
-                          >
-                            <option value="">
-                              {tk(lang, "Tanpa Bot (model saja)", "No Bot (model only)")}
-                            </option>
-                            {bots.map((b) => (
-                              <option key={b.slug} value={b.slug}>
-                                {b.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                        <KanbanBotPicker
+                          lang={lang}
+                          bots={bots}
+                          value={stageCfg.botSlug}
+                          onChange={(bot) => {
+                            if (!bot) {
+                              updateStage(col.id, { botSlug: null, botName: null });
+                              return;
+                            }
+                            updateStage(col.id, {
+                              botSlug: bot.slug,
+                              botName: bot.name,
+                              ...(bot.defaultModelSelection
+                                ? { modelSelection: bot.defaultModelSelection }
+                                : {}),
+                            });
+                          }}
+                          compact
+                          placement="bottom"
+                          className="w-40 shrink-0"
+                        />
 
                         <div className="min-w-44 flex-1">
                           <KanbanModelPicker
@@ -545,28 +543,70 @@ export function KanbanPipelineColumnsModal({
                         </button>
                       </div>
 
-                      <label className="flex flex-col gap-1">
-                        <span className="text-[10px] font-medium text-muted-foreground">
-                          {tk(
-                            lang,
-                            "Instruksi / Prompt khusus kolom (opsional)",
-                            "Column-specific prompt / instructions (optional)",
-                          )}
-                        </span>
-                        <textarea
+                      <div className="flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[10px] font-medium text-muted-foreground">
+                            {tk(
+                              lang,
+                              "Instruksi / Prompt khusus kolom (opsional)",
+                              "Column-specific prompt / instructions (optional)",
+                            )}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateColumn(col.id, {
+                                  replaceDefaultPrompt: !(col.replaceDefaultPrompt === true),
+                                })
+                              }
+                              className={cn(
+                                "rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                                col.replaceDefaultPrompt
+                                  ? "border-warning/45 bg-warning/12 text-warning"
+                                  : "border-border/70 bg-background text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              {col.replaceDefaultPrompt
+                                ? tk(lang, "Ganti bawaan", "Replace default")
+                                : tk(lang, "Tambahkan", "Append")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateColumn(col.id, {
+                                  customPrompt: getDefaultStageDirectiveTemplate(
+                                    col.id,
+                                    lang,
+                                    col.label,
+                                  ),
+                                  replaceDefaultPrompt: true,
+                                })
+                              }
+                              className="rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+                            >
+                              {tk(lang, "Muat bawaan", "Load default")}
+                            </button>
+                          </div>
+                        </div>
+                        <KanbanPromptTextarea
+                          lang={lang}
                           rows={2}
                           value={col.customPrompt ?? ""}
-                          onChange={(e) =>
-                            updateColumn(col.id, { customPrompt: e.currentTarget.value })
-                          }
+                          onValueChange={(next) => updateColumn(col.id, { customPrompt: next })}
+                          environmentId={environmentId}
+                          cwd={cwd}
+                          modelSelection={stageCfg.modelSelection}
+                          threebotSkills={allSkills}
+                          menuPlacement="top"
                           placeholder={tk(
                             lang,
-                            "Contoh: Uji tampilan desktop & mobile, cek tombol/form, laporkan bug UI.",
-                            "Example: Test desktop & mobile UI, check buttons/forms, report visual bugs.",
+                            "Contoh: Uji tampilan desktop & mobile… (ketik /, $, atau @)",
+                            "Example: Test desktop & mobile UI… (type /, $, or @)",
                           )}
                           className="w-full resize-none rounded-md border border-border/70 bg-background px-2.5 py-1.5 text-2xs text-foreground outline-none focus:border-primary"
                         />
-                      </label>
+                      </div>
 
                       {allSkills.length > 0 ? (
                         <div className="flex flex-col gap-1">

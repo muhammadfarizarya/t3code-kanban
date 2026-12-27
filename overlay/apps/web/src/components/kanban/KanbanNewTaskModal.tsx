@@ -27,6 +27,7 @@ import {
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker, loadLastKanbanModel } from "./KanbanModelPicker";
 import { KanbanPipelinePicker } from "./KanbanPipelinePicker";
+import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
 import type { KanbanPriority } from "./kanbanStorage";
 import {
   type KanbanTaskPipeline,
@@ -34,6 +35,7 @@ import {
   type PipelineStageConfig,
   type PipelineStageId,
   type ThreebotBotProfile,
+  type ThreebotBotSkill,
   buildPipelineFromDefaults,
   createDefaultPipelineDefaults,
 } from "./kanbanThreebot";
@@ -44,6 +46,7 @@ export interface NewTaskProjectOption {
   readonly environmentId: EnvironmentId;
   readonly projectId?: ProjectId | undefined;
   readonly projectTitle: string;
+  readonly workspaceRoot?: string | null | undefined;
   readonly shortHost: string;
   readonly label: string;
 }
@@ -64,6 +67,7 @@ interface KanbanNewTaskModalProps {
   readonly projectOptions: readonly NewTaskProjectOption[];
   readonly defaultProjectKey: string;
   readonly threebotBots?: readonly ThreebotBotProfile[];
+  readonly threebotSkills?: readonly ThreebotBotSkill[];
   readonly pipelineDefaults?: PipelineDefaults;
   readonly onClose: () => void;
   readonly onQueueTask: (payload: NewTaskDraftPayload) => void;
@@ -75,6 +79,7 @@ export function KanbanNewTaskModal({
   projectOptions,
   defaultProjectKey,
   threebotBots = [],
+  threebotSkills = [],
   pipelineDefaults,
   onClose,
   onQueueTask,
@@ -128,7 +133,11 @@ export function KanbanNewTaskModal({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      if (document.querySelector("[data-model-picker-content], [data-model-picker-option-menu]")) {
+      if (
+        document.querySelector(
+          "[data-model-picker-content], [data-model-picker-option-menu], [data-bot-picker-content]",
+        )
+      ) {
         return;
       }
       if (event.key === "Escape") onClose();
@@ -289,11 +298,17 @@ export function KanbanNewTaskModal({
             className="w-full bg-transparent text-base font-semibold tracking-tight text-foreground outline-none placeholder:text-muted-foreground/55"
           />
 
-          <textarea
-            ref={promptRef}
+          <KanbanPromptTextarea
+            lang={lang}
+            textareaRef={promptRef}
             rows={4}
             value={prompt}
-            onChange={(e) => setPrompt(e.currentTarget.value)}
+            onValueChange={setPrompt}
+            environmentId={selectedProject?.environmentId ?? null}
+            cwd={selectedProject?.workspaceRoot ?? null}
+            modelSelection={modelSelection}
+            threebotSkills={threebotSkills}
+            menuPlacement="bottom"
             onPaste={(e) => {
               const files = extractClipboardFiles(e.clipboardData);
               if (files.length > 0) {
@@ -313,8 +328,8 @@ export function KanbanNewTaskModal({
             }}
             placeholder={tk(
               lang,
-              "Detail (Enter = simpan ke Todo, Cmd/Ctrl+Enter = jalankan AI, Shift+Enter = baris baru)…",
-              "Details (Enter = save to Todo, Cmd/Ctrl+Enter = run AI, Shift+Enter = newline)…",
+              "Detail (ketik / $ @ untuk command/skill/file · Enter = Todo, Cmd/Ctrl+Enter = jalankan AI)…",
+              "Details (type / $ @ for command/skill/file · Enter = Todo, Cmd/Ctrl+Enter = run AI)…",
             )}
             className="min-h-24 w-full resize-none rounded-xl border border-border/65 bg-muted/20 px-3.5 py-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground/65 focus:border-ring focus:bg-background"
           />

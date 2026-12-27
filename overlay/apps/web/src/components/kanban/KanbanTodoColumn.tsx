@@ -16,10 +16,12 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { getQueuedTodoAttachmentCount } from "./kanbanAttachments";
 import { type KanbanLang, tk } from "./kanbanI18n";
+import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
 import type { KanbanPriority, KanbanTodoItem, TodoColumnFilter } from "./kanbanStorage";
 import {
   DEFAULT_PIPELINE_COLUMNS,
   type PipelineColumnMeta,
+  type ThreebotBotSkill,
   stageShortCode,
 } from "./kanbanThreebot";
 import { formatModelTag, shortenHost } from "./kanbanTypes";
@@ -44,6 +46,8 @@ export interface KanbanTodoColumnProps {
   readonly highPriorityCount: number;
   readonly visibleTodos: readonly KanbanTodoItem[];
   readonly pipelineColumns?: readonly PipelineColumnMeta[];
+  readonly projectWorkspaceRoots?: ReadonlyMap<string, string>;
+  readonly threebotSkills?: readonly ThreebotBotSkill[];
   readonly onOpenNewTask: () => void;
   readonly onCollapse: () => void;
   readonly onDragStartTodo: (e: DragEvent, todo: KanbanTodoItem) => void;
@@ -64,6 +68,8 @@ export function KanbanTodoColumn({
   highPriorityCount,
   visibleTodos,
   pipelineColumns,
+  projectWorkspaceRoots,
+  threebotSkills = [],
   onOpenNewTask,
   onCollapse,
   onDragStartTodo,
@@ -198,11 +204,21 @@ export function KanbanTodoColumn({
                   placeholder={tk(lang, "Judul tugas…", "Task title…")}
                   className="w-full rounded-md border border-border/70 bg-background px-2 py-1 text-xs font-medium text-foreground outline-none focus:border-primary"
                 />
-                <textarea
+                <KanbanPromptTextarea
+                  lang={lang}
                   rows={2}
                   value={draftPrompt}
-                  onChange={(e) => setDraftPrompt(e.currentTarget.value)}
-                  placeholder={tk(lang, "Detail instruksi (opsional)…", "Details (optional)…")}
+                  onValueChange={setDraftPrompt}
+                  environmentId={todo.environmentId}
+                  cwd={projectWorkspaceRoots?.get(`${todo.environmentId}:${todo.projectId}`) ?? null}
+                  modelSelection={todo.modelSelection ?? null}
+                  threebotSkills={threebotSkills}
+                  menuPlacement="bottom"
+                  placeholder={tk(
+                    lang,
+                    "Detail (ketik / $ @ untuk command/skill/file)…",
+                    "Details (type / $ @ for command/skill/file)…",
+                  )}
                   className="w-full resize-none rounded-md border border-border/70 bg-background px-2 py-1 text-2xs text-foreground outline-none focus:border-primary"
                 />
                 <div className="flex flex-wrap items-center justify-between gap-1.5">

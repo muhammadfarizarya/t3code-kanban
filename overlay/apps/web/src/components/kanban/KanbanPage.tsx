@@ -65,6 +65,7 @@ import {
   visibleTodos as filterVisibleTodos,
 } from "./kanbanBacklogSync";
 import { loadLastKanbanModel } from "./KanbanModelPicker";
+import { KanbanColumnPromptModal } from "./KanbanColumnPromptModal";
 import { KanbanNewTaskModal, type NewTaskDraftPayload } from "./KanbanNewTaskModal";
 import { KanbanPipelineColumnsModal } from "./KanbanPipelineColumnsModal";
 import { KanbanPipelineView, type PipelineColumnId } from "./KanbanPipelineView";
@@ -158,6 +159,7 @@ export function KanbanPage() {
   const [threebotBots, setThreebotBots] = useState<readonly ThreebotBotProfile[]>([]);
   const [pipelineDragOverCol, setPipelineDragOverCol] = useState<PipelineColumnId | null>(null);
   const [managingPipelineColumns, setManagingPipelineColumns] = useState(false);
+  const [editingPromptStageId, setEditingPromptStageId] = useState<PipelineStageId | null>(null);
   const [syncPhase, setSyncPhase] = useState<BacklogSyncPhase>(() =>
     prefs.backlogSyncProjectKey ? "idle" : "off",
   );
@@ -209,7 +211,9 @@ export function KanbanPage() {
         addingTodo ||
         previewKey !== null ||
         editingThreadKey !== null ||
-        addingCollection
+        addingCollection ||
+        managingPipelineColumns ||
+        editingPromptStageId !== null
       ) {
         return;
       }
@@ -225,7 +229,14 @@ export function KanbanPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addingTodo, previewKey, editingThreadKey, addingCollection]);
+  }, [
+    addingTodo,
+    previewKey,
+    editingThreadKey,
+    addingCollection,
+    managingPipelineColumns,
+    editingPromptStageId,
+  ]);
 
   const updatePrefs = (patch: Partial<KanbanPrefs>) => {
     setPrefs((prev) => {
@@ -455,8 +466,12 @@ export function KanbanPage() {
     string,
     { project: EnvironmentProject; hostLabel: string; color: string }
   >();
+  const projectWorkspaceRoots = new Map<string, string>();
   for (const entry of activeProjects) {
     projectMap.set(entry.key, entry);
+    if (entry.project.workspaceRoot) {
+      projectWorkspaceRoots.set(entry.key, entry.project.workspaceRoot);
+    }
   }
 
   const defaultNewTaskProjectKey =
@@ -1923,6 +1938,8 @@ export function KanbanPage() {
                 highPriorityCount={todoCounts.high}
                 visibleTodos={visibleManualTodos}
                 pipelineColumns={pipelineDefaults.columns}
+                projectWorkspaceRoots={projectWorkspaceRoots}
+                threebotSkills={allThreebotSkills}
                 onOpenNewTask={() => setAddingTodo(true)}
                 onCollapse={() => updatePrefs({ showTodoColumn: false })}
                 onDragStartTodo={onDragStartTodo}
@@ -2098,11 +2115,14 @@ export function KanbanPage() {
             bots={threebotBots}
             pipelineDefaults={pipelineDefaults}
             onUpdateStageDefault={updatePipelineStageDefault}
+            onEditColumnPrompt={(stage) => setEditingPromptStageId(stage)}
             todoCategory={prefs.todoCategory}
             onChangeTodoCategory={(category) => updatePrefs({ todoCategory: category })}
             totalTodoCount={todoCounts.all}
             highPriorityCount={todoCounts.high}
             visibleTodos={visibleManualTodos}
+            projectWorkspaceRoots={projectWorkspaceRoots}
+            threebotSkills={allThreebotSkills}
             showTodoColumn={prefs.showTodoColumn}
             onCollapseTodo={() => updatePrefs({ showTodoColumn: false })}
             stageItems={pipelineStageItems}
@@ -2170,11 +2190,13 @@ export function KanbanPage() {
               environmentId: p.project.environmentId,
               projectId: p.project.id,
               projectTitle: p.project.title,
+              workspaceRoot: p.project.workspaceRoot ?? null,
               shortHost: shortenHost(p.hostLabel),
               label: `${p.project.title} · ${shortenHost(p.hostLabel)}`,
             }))}
             defaultProjectKey={defaultNewTaskProjectKey}
             threebotBots={threebotBots}
+            threebotSkills={allThreebotSkills}
             pipelineDefaults={pipelineDefaults}
             onClose={() => setAddingTodo(false)}
             onQueueTask={handleQueueNewTask}
@@ -2204,6 +2226,7 @@ export function KanbanPage() {
             remainingConfirmCount={confirmItems.length}
             pipeline={threadPipelines[previewItem.key] ?? null}
             pipelineColumns={pipelineDefaults.columns}
+            threebotSkills={allThreebotSkills}
             onAdvancePipelineStage={(stage) => void handleAdvanceThreadStage(previewItem, stage)}
             onTogglePipelineDirect={() => handleToggleThreadPipelineDirect(previewItem)}
             onAttachDefaultPipeline={() =>
@@ -2241,6 +2264,11 @@ export function KanbanPage() {
               activeProjects[0]?.project.environmentId ??
               null
             }
+            cwd={
+              projectMap.get(defaultNewTaskProjectKey)?.project.workspaceRoot ??
+              activeProjects[0]?.project.workspaceRoot ??
+              null
+            }
             bots={threebotBots}
             allSkills={allThreebotSkills}
             defaults={pipelineDefaults}
@@ -2249,6 +2277,45 @@ export function KanbanPage() {
             onClose={() => setManagingPipelineColumns(false)}
           />
         ) : null}
+
+        {editingPromptStageId ? (() => {
+          const targetCol = findColumnMeta(pipelineDefaults, editingPromptStageId);
+          if (!targetCol) return null;
+          const stageCfg = pipelineDefaults.stages[targetCol.id];
+          const defaultProj =
+            projectMap.get(defaultNewTaskProjectKey)?.project ??
+            activeProjects[0]?.project ??
+            null;
+          return (
+            <KanbanColumnPromptModal
+              lang={lang}
+              column={targetCol}
+              interactionMode={
+                stageCfg?.interactionMode ?? stageDefaultInteractionMode(targetCol.id)
+              }
+              environmentId={defaultProj?.environmentId ?? null}
+              cwd={defaultProj?.workspaceRoot ?? null}
+              modelSelection={stageCfg?.modelSelection ?? null}
+              threebotSkills={allThreebotSkills}
+              onSave={(patch) => {
+                const nextCols = pipelineDefaultsRef.current.columns.map((c) =>
+                  c.id === targetCol.id
+                    ? {
+                        ...c,
+                        customPrompt: patch.customPrompt,
+                        replaceDefaultPrompt: patch.replaceDefaultPrompt,
+                      }
+                    : c,
+                );
+                handleSavePipelineColumns({
+                  ...pipelineDefaultsRef.current,
+                  columns: nextCols,
+                });
+              }}
+              onClose={() => setEditingPromptStageId(null)}
+            />
+          );
+        })() : null}
       </div>
     </SidebarInset>
   );

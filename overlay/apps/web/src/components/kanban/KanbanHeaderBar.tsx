@@ -11,7 +11,9 @@ import {
   PanelLeftOpenIcon,
   PlusIcon,
   SearchIcon,
+  SlidersHorizontalIcon,
   TagIcon,
+  WorkflowIcon,
   XIcon,
 } from "lucide-react";
 
@@ -72,6 +74,8 @@ export interface KanbanHeaderBarProps {
   readonly onSyncNow: () => void;
   readonly onExportBacklog: () => void;
   readonly onImportBacklog: (file: File) => void;
+  readonly onOpenManagePipelineColumns?: () => void;
+  readonly hiddenPipelineThreadCount?: number;
 }
 
 export function KanbanHeaderBar({
@@ -102,6 +106,8 @@ export function KanbanHeaderBar({
   onSyncNow,
   onExportBacklog,
   onImportBacklog,
+  onOpenManagePipelineColumns,
+  hiddenPipelineThreadCount = 0,
 }: KanbanHeaderBarProps) {
   const focusMode = prefs.focusMode === true;
 
@@ -127,6 +133,7 @@ export function KanbanHeaderBar({
             {(
               [
                 ["board", tk(lang, "Papan", "Board"), KanbanSquareIcon],
+                ["pipeline", tk(lang, "Pipeline", "Pipeline"), WorkflowIcon],
                 ["projects", tk(lang, "Proyek", "Projects"), FolderKanbanIcon],
                 ["list", tk(lang, "Daftar", "List"), ListIcon],
               ] as const
@@ -419,7 +426,25 @@ export function KanbanHeaderBar({
             </button>
           ) : null}
 
-          {prefs.view === "board" && !focusMode && !prefs.showTodoColumn ? (
+          {prefs.view === "pipeline" && onOpenManagePipelineColumns ? (
+            <button
+              type="button"
+              onClick={onOpenManagePipelineColumns}
+              className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/50 px-2 py-1 text-2xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+            >
+              <SlidersHorizontalIcon className="size-3" />
+              <span>{tk(lang, "Kelola kolom", "Manage columns")}</span>
+              {hiddenPipelineThreadCount > 0 ? (
+                <span className="rounded bg-warning/15 px-1 py-0 text-[10px] font-semibold text-warning tabular-nums">
+                  {hiddenPipelineThreadCount}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+
+          {(prefs.view === "board" || prefs.view === "pipeline") &&
+          !focusMode &&
+          !prefs.showTodoColumn ? (
             <button
               type="button"
               onClick={() => updatePrefs({ showTodoColumn: true })}

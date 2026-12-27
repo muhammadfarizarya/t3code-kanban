@@ -1,7 +1,15 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal Chinese kanban fork */
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { FolderIcon, GitBranchIcon, ListPlusIcon, SendHorizontalIcon, XIcon } from "lucide-react";
+import {
+  FolderIcon,
+  GitBranchIcon,
+  ListPlusIcon,
+  SendHorizontalIcon,
+  WorkflowIcon,
+  XIcon,
+  ZapIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -18,7 +26,17 @@ import {
 } from "./kanbanAttachments";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker, loadLastKanbanModel } from "./KanbanModelPicker";
+import { KanbanPipelinePicker } from "./KanbanPipelinePicker";
 import type { KanbanPriority } from "./kanbanStorage";
+import {
+  type KanbanTaskPipeline,
+  type PipelineDefaults,
+  type PipelineStageConfig,
+  type PipelineStageId,
+  type ThreebotBotProfile,
+  buildPipelineFromDefaults,
+  createDefaultPipelineDefaults,
+} from "./kanbanThreebot";
 import { KanbanVoiceButton } from "./KanbanVoiceButton";
 
 export interface NewTaskProjectOption {
@@ -38,12 +56,15 @@ export interface NewTaskDraftPayload {
   readonly modelSelection: ModelSelection | null;
   readonly attachments: readonly KanbanStagedAttachment[];
   readonly useWorktree?: boolean | undefined;
+  readonly pipeline?: KanbanTaskPipeline | null | undefined;
 }
 
 interface KanbanNewTaskModalProps {
   readonly lang: KanbanLang;
   readonly projectOptions: readonly NewTaskProjectOption[];
   readonly defaultProjectKey: string;
+  readonly threebotBots?: readonly ThreebotBotProfile[];
+  readonly pipelineDefaults?: PipelineDefaults;
   readonly onClose: () => void;
   readonly onQueueTask: (payload: NewTaskDraftPayload) => void;
   readonly onLaunchNow: (payload: NewTaskDraftPayload) => void;
@@ -53,6 +74,8 @@ export function KanbanNewTaskModal({
   lang,
   projectOptions,
   defaultProjectKey,
+  threebotBots = [],
+  pipelineDefaults,
   onClose,
   onQueueTask,
   onLaunchNow,
@@ -66,6 +89,19 @@ export function KanbanNewTaskModal({
   const [projectKey, setProjectKey] = useState(initialProjectKey);
   const [priority, setPriority] = useState<KanbanPriority>("normal");
   const [useWorktree, setUseWorktree] = useState(false);
+  const [usePipeline, setUsePipeline] = useState(false);
+  const [pipelineDirect, setPipelineDirect] = useState(false);
+  const [pipelineStages, setPipelineStages] = useState<Record<PipelineStageId, PipelineStageConfig>>(
+    () => {
+      const base = pipelineDefaults ?? createDefaultPipelineDefaults();
+      const copy: Record<string, PipelineStageConfig> = {};
+      for (const [k, v] of Object.entries(base.stages)) {
+        copy[k] = { ...v };
+      }
+      return copy;
+    },
+  );
+  const activeColumns = (pipelineDefaults ?? createDefaultPipelineDefaults()).columns;
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(() =>
     loadLastKanbanModel(initialEnvId),
   );
@@ -147,9 +183,17 @@ export function KanbanNewTaskModal({
     prompt: prompt.trim(),
     projectKey: selectedProject?.key ?? "",
     priority,
-    modelSelection,
+    modelSelection: usePipeline ? pipelineStages.plan.modelSelection ?? modelSelection : modelSelection,
     attachments,
     useWorktree,
+    pipeline: usePipeline
+      ? buildPipelineFromDefaults(
+          { columns: activeColumns, stages: pipelineStages },
+          prompt.trim() || title.trim(),
+          new Date().toISOString(),
+          pipelineDirect,
+        )
+      : null,
   });
 
   const handleQueue = () => {
@@ -296,13 +340,15 @@ export function KanbanNewTaskModal({
               </select>
             </label>
 
-            <KanbanModelPicker
-              lang={lang}
-              environmentId={selectedProject?.environmentId ?? null}
-              value={modelSelection}
-              onChange={setModelSelection}
-              placement="top"
-            />
+            {!usePipeline ? (
+              <KanbanModelPicker
+                lang={lang}
+                environmentId={selectedProject?.environmentId ?? null}
+                value={modelSelection}
+                onChange={setModelSelection}
+                placement="top"
+              />
+            ) : null}
 
             <div className="inline-flex h-7.5 items-center rounded-lg border border-border/70 bg-muted/35 p-0.5 text-2xs">
               {(
@@ -348,7 +394,68 @@ export function KanbanNewTaskModal({
               <GitBranchIcon className="size-3" />
               <span>{tk(lang, "Worktree baru", "Worktree")}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setUsePipeline((v) => !v)}
+              aria-label={tk(
+                lang,
+                "Aktifkan pipeline Plan → Execute dengan Bot/Model per tahap",
+                "Enable Plan → Execute pipeline with Bot/Model per stage",
+              )}
+              className={cn(
+                "inline-flex h-7.5 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
+                usePipeline
+                  ? "border-info/45 bg-info/12 text-info"
+                  : "border-border/70 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+              )}
+            >
+              <WorkflowIcon className="size-3" />
+              <span>{tk(lang, "Pipeline", "Pipeline")}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !pipelineDirect;
+                setPipelineDirect(next);
+                if (next && !usePipeline) {
+                  setUsePipeline(true);
+                }
+              }}
+              aria-label={tk(
+                lang,
+                "Direct: otomatis lanjut antar tahap setelah selesai (mengaktifkan Pipeline)",
+                "Direct: auto-advance across stages on completion (enables Pipeline)",
+              )}
+              className={cn(
+                "inline-flex h-7.5 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
+                pipelineDirect && usePipeline
+                  ? "border-success/45 bg-success/12 text-success"
+                  : "border-border/70 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+              )}
+            >
+              <ZapIcon className="size-3" />
+              <span>{tk(lang, "Direct", "Direct")}</span>
+            </button>
           </div>
+
+          {usePipeline ? (
+            <KanbanPipelinePicker
+              lang={lang}
+              compact
+              environmentId={selectedProject?.environmentId ?? null}
+              bots={threebotBots}
+              columns={activeColumns}
+              stages={pipelineStages}
+              onChangeStage={(stage, patch) => {
+                setPipelineStages((prev) => ({
+                  ...prev,
+                  [stage]: { ...prev[stage]!, ...patch },
+                }));
+              }}
+            />
+          ) : null}
         </div>
 
         {/* Footer actions */}

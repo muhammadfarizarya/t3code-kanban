@@ -8,6 +8,7 @@ import {
   PlayIcon,
   PlusIcon,
   Trash2Icon,
+  ZapIcon,
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
@@ -16,6 +17,11 @@ import { toastManager } from "../ui/toast";
 import { getQueuedTodoAttachmentCount } from "./kanbanAttachments";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import type { KanbanPriority, KanbanTodoItem, TodoColumnFilter } from "./kanbanStorage";
+import {
+  DEFAULT_PIPELINE_COLUMNS,
+  type PipelineColumnMeta,
+  stageShortCode,
+} from "./kanbanThreebot";
 import { formatModelTag, shortenHost } from "./kanbanTypes";
 
 export interface KanbanTodoEditPatch {
@@ -23,6 +29,7 @@ export interface KanbanTodoEditPatch {
   readonly prompt: string;
   readonly priority: KanbanPriority;
   readonly useWorktree: boolean;
+  readonly direct?: boolean | undefined;
 }
 
 export interface KanbanTodoColumnProps {
@@ -36,6 +43,7 @@ export interface KanbanTodoColumnProps {
   readonly totalTodoCount: number;
   readonly highPriorityCount: number;
   readonly visibleTodos: readonly KanbanTodoItem[];
+  readonly pipelineColumns?: readonly PipelineColumnMeta[];
   readonly onOpenNewTask: () => void;
   readonly onCollapse: () => void;
   readonly onDragStartTodo: (e: DragEvent, todo: KanbanTodoItem) => void;
@@ -55,6 +63,7 @@ export function KanbanTodoColumn({
   totalTodoCount,
   highPriorityCount,
   visibleTodos,
+  pipelineColumns,
   onOpenNewTask,
   onCollapse,
   onDragStartTodo,
@@ -67,6 +76,7 @@ export function KanbanTodoColumn({
   const [draftPrompt, setDraftPrompt] = useState("");
   const [draftPriority, setDraftPriority] = useState<KanbanPriority>("normal");
   const [draftWorktree, setDraftWorktree] = useState(false);
+  const [draftDirect, setDraftDirect] = useState(false);
 
   const startEdit = (todo: KanbanTodoItem) => {
     setEditingId(todo.id);
@@ -74,6 +84,7 @@ export function KanbanTodoColumn({
     setDraftPrompt(todo.prompt === todo.title ? "" : todo.prompt);
     setDraftPriority(todo.priority);
     setDraftWorktree(todo.useWorktree === true);
+    setDraftDirect(todo.pipeline?.direct === true);
   };
 
   const cancelEdit = () => {
@@ -88,6 +99,7 @@ export function KanbanTodoColumn({
       prompt: cleanPrompt,
       priority: draftPriority,
       useWorktree: draftWorktree,
+      direct: draftDirect,
     });
     setEditingId(null);
   };
@@ -98,7 +110,7 @@ export function KanbanTodoColumn({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
-        "flex min-h-0 min-w-72 flex-col rounded-2xl border bg-muted/25 transition-colors",
+        "flex min-h-0 min-w-0 w-full flex-col rounded-2xl border bg-muted/25 transition-colors",
         dragActive ? "border-primary ring-1 ring-primary" : "border-border/55",
       )}
     >
@@ -238,6 +250,24 @@ export function KanbanTodoColumn({
                       <GitBranchIcon className="size-2.5" />
                       {"WT"}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setDraftDirect((v) => !v)}
+                      aria-label={tk(
+                        lang,
+                        "Aktifkan Direct (auto-advance Pipeline)",
+                        "Toggle Direct (Pipeline auto-advance)",
+                      )}
+                      className={cn(
+                        "inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                        draftDirect
+                          ? "border-success/45 bg-success/12 text-success"
+                          : "border-border/70 text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <ZapIcon className="size-2.5" />
+                      {"DIRECT"}
+                    </button>
                   </div>
                   <div className="flex items-center gap-1">
                     <Button size="xs" variant="ghost" onClick={cancelEdit}>
@@ -300,6 +330,19 @@ export function KanbanTodoColumn({
                       <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0.5 text-[10px] font-medium text-primary">
                         <GitBranchIcon className="size-2.5" />
                         {"WT"}
+                      </span>
+                    ) : null}
+                    {todo.pipeline ? (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-info/12 px-1 py-0.5 text-[10px] font-medium text-info">
+                        {(pipelineColumns?.length ? pipelineColumns : DEFAULT_PIPELINE_COLUMNS)
+                          .filter((c) => c.visible && todo.pipeline?.stages[c.id]?.enabled !== false)
+                          .map((c) => stageShortCode(c.id, pipelineColumns))
+                          .join("→")}
+                      </span>
+                    ) : null}
+                    {todo.pipeline?.direct ? (
+                      <span className="inline-flex shrink-0 items-center rounded bg-success/12 px-1 py-0.5 text-[10px] font-semibold text-success">
+                        {"DIRECT"}
                       </span>
                     ) : null}
                     {modelTag ? (

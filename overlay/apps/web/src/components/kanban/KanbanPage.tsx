@@ -56,7 +56,9 @@ import {
   type BacklogSyncAnchor,
   type BacklogSyncPhase,
   downloadBacklogJson,
+  mergePipelineDefaults,
   mergeSyncedRecords,
+  mergeThreadPipelines,
   parseBacklogFile,
   syncKanbanBacklog,
   visibleCollections as filterVisibleCollections,
@@ -64,8 +66,30 @@ import {
 } from "./kanbanBacklogSync";
 import { loadLastKanbanModel } from "./KanbanModelPicker";
 import { KanbanNewTaskModal, type NewTaskDraftPayload } from "./KanbanNewTaskModal";
+import { KanbanPipelineColumnsModal } from "./KanbanPipelineColumnsModal";
+import { KanbanPipelineView, type PipelineColumnId } from "./KanbanPipelineView";
 import { KanbanPreviewDrawer } from "./KanbanPreviewDrawer";
-import { KanbanThreadCard } from "./KanbanThreadCard";
+import { KanbanThreadCard, type ThreadCardStageBadge } from "./KanbanThreadCard";
+import {
+  type KanbanTaskPipeline,
+  type PipelineDefaults,
+  type PipelineStageConfig,
+  type PipelineStageId,
+  type ThreebotBotProfile,
+  type ThreebotBotSkill,
+  buildPipelineFromDefaults,
+  buildStagePrompt,
+  discoverThreebotBots,
+  findColumnMeta,
+  getFirstEnabledStage,
+  getNextPipelineStage,
+  getNextStageFromColumns,
+  getOrderedStageColumns,
+  normalizePipelineDefaults,
+  shouldAutoAdvanceDirectStage,
+  stageDefaultInteractionMode,
+  stageLabel,
+} from "./kanbanThreebot";
 import { KanbanTodoColumn, type KanbanTodoEditPatch } from "./KanbanTodoColumn";
 import {
   COLLECTION_COLORS,
@@ -74,12 +98,16 @@ import {
   loadKanbanCollections,
   loadKanbanPrefs,
   loadKanbanTodos,
+  loadPipelineDefaults,
+  loadThreadPipelines,
   notifyKanbanPrefsChanged,
   nowIsoString,
   playSoftNotificationTone,
   saveKanbanCollections,
   saveKanbanPrefs,
   saveKanbanTodos,
+  savePipelineDefaults,
+  saveThreadPipelines,
   subscribeKanbanPreviewRequest,
   type CollectionStatus,
   type KanbanCollection,
@@ -108,6 +136,12 @@ export function KanbanPage() {
   const threadActions = useThreadActions();
   const handleNewThread = useNewThreadHandler();
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn);
+  const setThreadModelSelection = useOrchestrationCommand(threadEnvironment.setModelSelection, {
+    reportFailure: false,
+  });
+  const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
+    reportFailure: false,
+  });
   const visitThreadCommand = useOrchestrationCommand(threadEnvironment.visit);
   const markThreadUnreadCommand = useOrchestrationCommand(threadEnvironment.markUnread);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata);
@@ -117,6 +151,13 @@ export function KanbanPage() {
   const [todos, setTodos] = useState<readonly KanbanTodoItem[]>(loadKanbanTodos);
   const [collections, setCollections] =
     useState<readonly KanbanCollection[]>(loadKanbanCollections);
+  const [pipelineDefaults, setPipelineDefaults] =
+    useState<PipelineDefaults>(loadPipelineDefaults);
+  const [threadPipelines, setThreadPipelines] =
+    useState<Record<string, KanbanTaskPipeline>>(loadThreadPipelines);
+  const [threebotBots, setThreebotBots] = useState<readonly ThreebotBotProfile[]>([]);
+  const [pipelineDragOverCol, setPipelineDragOverCol] = useState<PipelineColumnId | null>(null);
+  const [managingPipelineColumns, setManagingPipelineColumns] = useState(false);
   const [syncPhase, setSyncPhase] = useState<BacklogSyncPhase>(() =>
     prefs.backlogSyncProjectKey ? "idle" : "off",
   );
@@ -124,10 +165,15 @@ export function KanbanPage() {
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const todosRef = useRef<readonly KanbanTodoItem[]>(todos);
   const collectionsRef = useRef<readonly KanbanCollection[]>(collections);
+  const pipelineDefaultsRef = useRef<PipelineDefaults>(pipelineDefaults);
+  const threadPipelinesRef = useRef<Record<string, KanbanTaskPipeline>>(threadPipelines);
   const syncTimerRef = useRef<number | null>(null);
   const syncInFlightRef = useRef(false);
+  const autoAdvancedRef = useRef<Map<string, string>>(new Map());
   todosRef.current = todos;
   collectionsRef.current = collections;
+  pipelineDefaultsRef.current = pipelineDefaults;
+  threadPipelinesRef.current = threadPipelines;
   const [search, setSearch] = useState("");
   const [dragOverCol, setDragOverCol] = useState<BoardColumnId | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(new Set());
@@ -237,6 +283,8 @@ export function KanbanPage() {
         anchor,
         localTodos: todosRef.current,
         localCollections: collectionsRef.current,
+        localPipelineDefaults: pipelineDefaultsRef.current,
+        localThreadPipelines: threadPipelinesRef.current,
         writeIfChanged: opts?.writeIfChanged ?? true,
       });
       todosRef.current = snap.todos;
@@ -245,6 +293,15 @@ export function KanbanPage() {
       saveKanbanTodos(snap.todos);
       setCollections(snap.collections);
       saveKanbanCollections(snap.collections);
+      if (snap.pipelineDefaults) {
+        pipelineDefaultsRef.current = snap.pipelineDefaults;
+        setPipelineDefaults(snap.pipelineDefaults);
+        savePipelineDefaults(snap.pipelineDefaults);
+      }
+      const nextThreadPipelines = { ...snap.threadPipelines };
+      threadPipelinesRef.current = nextThreadPipelines;
+      setThreadPipelines(nextThreadPipelines);
+      saveThreadPipelines(nextThreadPipelines);
       setLastSyncedAt(snap.syncedAt);
       setLastSyncError(null);
       setSyncPhase("synced");
@@ -297,6 +354,102 @@ export function KanbanPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSyncAnchorKey]);
+
+  const activeProjectsDiscoveryKey = activeProjects
+    .map((p) => `${p.key}:${p.project.workspaceRoot ?? ""}`)
+    .join("|");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes project folders natively for Threebot .bot/bot.json metadata
+  useEffect(() => {
+    let cancelled = false;
+    void discoverThreebotBots(
+      activeProjects.map((p) => p.project),
+      rawThreads,
+    ).then((bots) => {
+      if (!cancelled) setThreebotBots(bots);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProjectsDiscoveryKey]);
+
+  const updatePipelineStageDefault = (
+    stage: PipelineStageId,
+    patch: Partial<PipelineStageConfig>,
+  ) => {
+    const cur = pipelineDefaultsRef.current;
+    const prevStage = cur.stages[stage] ?? {
+      enabled: true,
+      botSlug: null,
+      botName: null,
+      modelSelection: null,
+      interactionMode: stageDefaultInteractionMode(stage),
+    };
+    const next: PipelineDefaults = {
+      columns: cur.columns,
+      stages: {
+        ...cur.stages,
+        [stage]: {
+          ...prevStage,
+          ...patch,
+        },
+      },
+      updatedAt: nowIsoString(),
+    };
+    pipelineDefaultsRef.current = next;
+    setPipelineDefaults(next);
+    savePipelineDefaults(next);
+    scheduleBacklogSync();
+  };
+
+  const handleSavePipelineColumns = (nextDefaults: PipelineDefaults) => {
+    const normalized = normalizePipelineDefaults({
+      ...nextDefaults,
+      updatedAt: nowIsoString(),
+    });
+    pipelineDefaultsRef.current = normalized;
+    setPipelineDefaults(normalized);
+    savePipelineDefaults(normalized);
+    scheduleBacklogSync();
+    toastManager.add({
+      type: "success",
+      title: tk(lang, "Kolom Pipeline diperbarui", "Pipeline columns updated"),
+    });
+  };
+
+  const allThreebotSkills: readonly ThreebotBotSkill[] = (() => {
+    const bySlug = new Map<string, ThreebotBotSkill>();
+    for (const bot of threebotBots) {
+      for (const skill of bot.skills) {
+        if (!bySlug.has(skill.slug)) bySlug.set(skill.slug, skill);
+      }
+    }
+    return [...bySlug.values()];
+  })();
+
+  const resolveExtraSkillsForColumn = (stageId: PipelineStageId): readonly ThreebotBotSkill[] => {
+    const meta = findColumnMeta(pipelineDefaultsRef.current, stageId);
+    const slugs = meta?.customSkillSlugs ?? [];
+    if (slugs.length === 0) return [];
+    const bySlug = new Map(allThreebotSkills.map((s) => [s.slug, s]));
+    return slugs.map((slug) => bySlug.get(slug)).filter((s): s is ThreebotBotSkill => Boolean(s));
+  };
+
+  const setThreadPipelineEntry = (threadKey: string, nextPipeline: KanbanTaskPipeline) => {
+    const nextMap = {
+      ...threadPipelinesRef.current,
+      [threadKey]: { ...nextPipeline, updatedAt: nowIsoString() },
+    };
+    threadPipelinesRef.current = nextMap;
+    setThreadPipelines(nextMap);
+    saveThreadPipelines(nextMap);
+    scheduleBacklogSync();
+  };
+
+  const findThreebotBot = (slug: string | null | undefined): ThreebotBotProfile | null => {
+    if (!slug) return null;
+    return threebotBots.find((b) => b.slug === slug) ?? null;
+  };
 
   const projectMap = new Map<
     string,
@@ -694,8 +847,10 @@ export function KanbanPage() {
     readonly title: string;
     readonly prompt: string;
     readonly modelSelection?: ModelSelection | null | undefined;
+    readonly interactionMode?: "plan" | "default" | undefined;
     readonly attachments?: readonly KanbanStagedAttachment[] | undefined;
     readonly useWorktree?: boolean | undefined;
+    readonly pipeline?: KanbanTaskPipeline | null | undefined;
   }): Promise<ReturnType<typeof newThreadId> | null> => {
     const attachments = input.attachments ?? [];
     const modelSelection = resolveDirectDispatchModel(
@@ -722,6 +877,7 @@ export function KanbanPage() {
     const runtimeMode =
       resolveProjectSettings(settings, input.project?.id ?? null, input.project).settings
         .defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE;
+    const interactionMode = input.interactionMode ?? DEFAULT_INTERACTION_MODE;
 
     const threadId = newThreadId();
     const createdAt = nowIsoString();
@@ -756,7 +912,7 @@ export function KanbanPage() {
           modelSelection,
           titleSeed: cleanTitle,
           runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
+          interactionMode,
           dispatchMode: "queue",
           bootstrap: {
             createThread: {
@@ -764,7 +920,7 @@ export function KanbanPage() {
               title: cleanTitle,
               modelSelection,
               runtimeMode,
-              interactionMode: DEFAULT_INTERACTION_MODE,
+              interactionMode,
               branch: null,
               worktreePath: null,
               createdAt,
@@ -790,6 +946,20 @@ export function KanbanPage() {
         if (att.type === "image" && att.previewUrl.startsWith("blob:")) {
           URL.revokeObjectURL(att.previewUrl);
         }
+      }
+      if (input.pipeline) {
+        const key = scopedThreadKey(scopeThreadRef(input.environmentId, threadId));
+        setThreadPipelineEntry(key, {
+          ...input.pipeline,
+          stages: {
+            ...input.pipeline.stages,
+            [input.pipeline.activeStage]: {
+              ...input.pipeline.stages[input.pipeline.activeStage],
+              modelSelection,
+              interactionMode,
+            },
+          },
+        });
       }
       return threadId;
     } catch (err) {
@@ -841,6 +1011,7 @@ export function KanbanPage() {
       priority: payload.priority,
       modelSelection: payload.modelSelection,
       useWorktree: payload.useWorktree === true,
+      ...(payload.pipeline ? { pipeline: payload.pipeline } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -866,18 +1037,28 @@ export function KanbanPage() {
 
   const handleUpdateTodo = (id: string, patch: KanbanTodoEditPatch) => {
     const now = nowIsoString();
-    const next = todos.map((t) =>
-      t.id === id
-        ? {
-            ...t,
-            title: patch.title,
-            prompt: patch.prompt,
-            priority: patch.priority,
-            useWorktree: patch.useWorktree,
-            updatedAt: now,
-          }
-        : t,
-    );
+    const next = todos.map((t) => {
+      if (t.id !== id) return t;
+      let nextPipeline = t.pipeline ?? null;
+      if (patch.direct !== undefined) {
+        if (patch.direct) {
+          nextPipeline = nextPipeline
+            ? { ...nextPipeline, direct: true, updatedAt: now }
+            : buildPipelineFromDefaults(pipelineDefaultsRef.current, patch.prompt, now, true);
+        } else if (nextPipeline) {
+          nextPipeline = { ...nextPipeline, direct: false, updatedAt: now };
+        }
+      }
+      return {
+        ...t,
+        title: patch.title,
+        prompt: patch.prompt,
+        priority: patch.priority,
+        useWorktree: patch.useWorktree,
+        pipeline: nextPipeline,
+        updatedAt: now,
+      };
+    });
     todosRef.current = next;
     setTodos(next);
     saveKanbanTodos(next);
@@ -918,16 +1099,38 @@ export function KanbanPage() {
             "Please review the attached image or file.",
           );
     setAddingTodo(false);
+    const pipeline = payload.pipeline ?? null;
+    const firstStage = pipeline
+      ? getFirstEnabledStage(pipeline.stages, pipelineDefaultsRef.current.columns)
+      : null;
+    const stageCfg = pipeline && firstStage ? pipeline.stages[firstStage] : null;
+    const stageBot = stageCfg ? findThreebotBot(stageCfg.botSlug) : null;
+    const firstColumnMeta = firstStage ? findColumnMeta(pipelineDefaultsRef.current, firstStage) : null;
+    const finalPrompt =
+      pipeline && firstStage
+        ? buildStagePrompt({
+            stage: firstStage,
+            isInitialTurn: true,
+            basePrompt: prompt,
+            bot: stageBot,
+            botNameFallback: stageCfg?.botName,
+            columnMeta: firstColumnMeta,
+            extraSkills: resolveExtraSkillsForColumn(firstStage),
+            lang,
+          })
+        : prompt;
     const createdThreadId = await dispatchDirectKanbanThread({
       environmentId: proj.project.environmentId,
       projectId: proj.project.id,
       project: proj.project,
       projectTitle: proj.project.title,
       title: cleanTitle,
-      prompt,
-      modelSelection: payload.modelSelection,
+      prompt: finalPrompt,
+      modelSelection: stageCfg?.modelSelection ?? payload.modelSelection,
+      interactionMode: firstStage === "plan" ? "plan" : stageCfg?.interactionMode,
       attachments: payload.attachments,
       useWorktree: payload.useWorktree,
+      pipeline: pipeline && firstStage ? { ...pipeline, activeStage: firstStage } : null,
     });
     if (createdThreadId) {
       toastManager.add({
@@ -964,19 +1167,68 @@ export function KanbanPage() {
     scheduleBacklogSync();
   };
 
-  const handleLaunchTodo = async (todo: KanbanTodoItem) => {
+  const handleLaunchTodo = async (todo: KanbanTodoItem, targetStage?: PipelineStageId) => {
     const queuedAtts = takeQueuedTodoAttachments(todo.id);
     const proj = projectMap.get(`${todo.environmentId}:${todo.projectId}`) ?? null;
+    const basePipeline =
+      todo.pipeline ??
+      (targetStage
+        ? buildPipelineFromDefaults(pipelineDefaultsRef.current, todo.prompt, nowIsoString())
+        : null);
+    const orderedCols = getOrderedStageColumns(pipelineDefaultsRef.current);
+    const activeStage =
+      targetStage ?? (basePipeline ? getFirstEnabledStage(basePipeline.stages, orderedCols) : null);
+    const defaultStageCfg = activeStage ? pipelineDefaultsRef.current.stages[activeStage] : undefined;
+    const baseStageCfg = activeStage ? basePipeline?.stages[activeStage] : undefined;
+    const stageCfg = basePipeline && activeStage
+      ? {
+          enabled: true,
+          botSlug: baseStageCfg?.botSlug ?? defaultStageCfg?.botSlug ?? null,
+          botName: baseStageCfg?.botName ?? defaultStageCfg?.botName ?? null,
+          modelSelection: baseStageCfg?.modelSelection ?? defaultStageCfg?.modelSelection ?? null,
+          interactionMode:
+            activeStage === "plan"
+              ? ("plan" as const)
+              : baseStageCfg?.interactionMode ??
+                defaultStageCfg?.interactionMode ??
+                stageDefaultInteractionMode(activeStage),
+        }
+      : null;
+    const stageBot = stageCfg ? findThreebotBot(stageCfg.botSlug) : null;
+    const columnMeta = activeStage ? findColumnMeta(pipelineDefaultsRef.current, activeStage) : null;
+    const finalPrompt =
+      basePipeline && activeStage
+        ? buildStagePrompt({
+            stage: activeStage,
+            isInitialTurn: true,
+            basePrompt: todo.prompt,
+            bot: stageBot,
+            botNameFallback: stageCfg?.botName,
+            columnMeta,
+            extraSkills: resolveExtraSkillsForColumn(activeStage),
+            lang,
+          })
+        : todo.prompt;
+    const nextPipeline =
+      basePipeline && activeStage && stageCfg
+        ? {
+            ...basePipeline,
+            activeStage,
+            stages: { ...basePipeline.stages, [activeStage]: stageCfg },
+          }
+        : null;
     const createdThreadId = await dispatchDirectKanbanThread({
       environmentId: todo.environmentId,
       projectId: todo.projectId,
       project: proj?.project ?? null,
       projectTitle: todo.projectTitle,
       title: todo.title,
-      prompt: todo.prompt,
-      modelSelection: todo.modelSelection,
+      prompt: finalPrompt,
+      modelSelection: stageCfg?.modelSelection ?? todo.modelSelection,
+      interactionMode: stageCfg?.interactionMode,
       attachments: queuedAtts,
       useWorktree: todo.useWorktree,
+      pipeline: nextPipeline,
     });
     if (createdThreadId) {
       const now = nowIsoString();
@@ -994,21 +1246,136 @@ export function KanbanPage() {
           `Dijalankan: ${todo.title.slice(0, 24)}`,
           `Dispatched: ${todo.title.slice(0, 24)}`,
         ),
-        description: todo.useWorktree
+        description: activeStage
           ? tk(
               lang,
-              `${todo.projectTitle} · Menyiapkan worktree terpisah`,
-              `${todo.projectTitle} · Preparing isolated worktree`,
+              `${todo.projectTitle} · Tahap ${stageLabel(activeStage, lang, orderedCols)}${stageCfg?.botName ? ` (${stageCfg.botName})` : ""}`,
+              `${todo.projectTitle} · Stage ${stageLabel(activeStage, lang, orderedCols)}${stageCfg?.botName ? ` (${stageCfg.botName})` : ""}`,
             )
-          : tk(
-              lang,
-              `${todo.projectTitle} · Dipindahkan ke Berjalan`,
-              `${todo.projectTitle} · Moved to Running`,
-            ),
+          : todo.useWorktree
+            ? tk(
+                lang,
+                `${todo.projectTitle} · Menyiapkan worktree terpisah`,
+                `${todo.projectTitle} · Preparing isolated worktree`,
+              )
+            : tk(
+                lang,
+                `${todo.projectTitle} · Dipindahkan ke Berjalan`,
+                `${todo.projectTitle} · Moved to Running`,
+              ),
       });
     } else if (queuedAtts.length > 0) {
       setQueuedTodoAttachments(todo.id, queuedAtts);
     }
+  };
+
+  const handleAdvanceThreadStage = async (item: EnrichedThread, targetStage: PipelineStageId) => {
+    const existingPipeline =
+      threadPipelinesRef.current[item.key] ??
+      buildPipelineFromDefaults(pipelineDefaultsRef.current, item.thread.title, nowIsoString());
+    const colDefault = pipelineDefaultsRef.current.stages[targetStage];
+    const existingStageCfg = existingPipeline.stages[targetStage];
+    const stageCfg: PipelineStageConfig = {
+      enabled: true,
+      botSlug: existingStageCfg?.botSlug ?? colDefault?.botSlug ?? null,
+      botName: existingStageCfg?.botName ?? colDefault?.botName ?? null,
+      modelSelection: existingStageCfg?.modelSelection ?? colDefault?.modelSelection ?? null,
+      interactionMode:
+        targetStage === "plan"
+          ? "plan"
+          : existingStageCfg?.interactionMode ??
+            colDefault?.interactionMode ??
+            stageDefaultInteractionMode(targetStage),
+    };
+    const proj = projectMap.get(`${item.thread.environmentId}:${item.thread.projectId}`)?.project ?? null;
+    const modelSelection = resolveDirectDispatchModel(
+      item.thread.environmentId,
+      proj,
+      stageCfg.modelSelection ?? item.thread.modelSelection,
+    );
+    if (!modelSelection) {
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Tidak ada model tersedia untuk tahap ini", "No model available for this stage"),
+      });
+      return;
+    }
+
+    const stageBot = findThreebotBot(stageCfg.botSlug);
+    const columnMeta = findColumnMeta(pipelineDefaultsRef.current, targetStage);
+    const promptText = buildStagePrompt({
+      stage: targetStage,
+      isInitialTurn: false,
+      basePrompt: existingPipeline.basePrompt ?? item.thread.title,
+      bot: stageBot,
+      botNameFallback: stageCfg.botName,
+      columnMeta,
+      extraSkills: resolveExtraSkillsForColumn(targetStage),
+      lang,
+    });
+
+    const completedSet = new Set<PipelineStageId>(existingPipeline.completedStages);
+    if (existingPipeline.activeStage !== targetStage) {
+      completedSet.add(existingPipeline.activeStage);
+    }
+    const nextPipeline: KanbanTaskPipeline = {
+      ...existingPipeline,
+      activeStage: targetStage,
+      stages: {
+        ...existingPipeline.stages,
+        [targetStage]: { ...stageCfg, modelSelection },
+      },
+      completedStages: [...completedSet],
+      updatedAt: nowIsoString(),
+    };
+    setThreadPipelineEntry(item.key, nextPipeline);
+
+    if (item.column === "archived") {
+      handleUnsettle(item);
+    }
+
+    await setThreadModelSelection({
+      environmentId: item.thread.environmentId,
+      input: { threadId: item.thread.id, modelSelection },
+    });
+    await setThreadInteractionMode({
+      environmentId: item.thread.environmentId,
+      input: { threadId: item.thread.id, interactionMode: stageCfg.interactionMode },
+    });
+
+    const result = await startThreadTurn({
+      environmentId: item.thread.environmentId,
+      input: {
+        threadId: item.thread.id,
+        message: {
+          messageId: newMessageId(),
+          role: "user",
+          text: promptText,
+          attachments: [],
+        },
+        modelSelection,
+        runtimeMode: item.thread.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+        interactionMode: stageCfg.interactionMode,
+        dispatchMode: "queue",
+        createdAt: nowIsoString(),
+      },
+    });
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Gagal menjalankan tahap berikutnya", "Failed to start next stage"),
+      });
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: tk(
+        lang,
+        `Masuk ke ${stageLabel(targetStage, lang, pipelineDefaultsRef.current.columns)}`,
+        `Moved to ${stageLabel(targetStage, lang, pipelineDefaultsRef.current.columns)}`,
+      ),
+      description: `${stageCfg.botName ? `${stageCfg.botName} · ` : ""}${modelSelection.model}`,
+    });
   };
 
   const handleCreateCollection = () => {
@@ -1100,6 +1467,26 @@ export function KanbanPage() {
       saveKanbanTodos(mergedTodos);
       setCollections(mergedCols);
       saveKanbanCollections(mergedCols);
+      if (parsed.pipelineDefaults) {
+        const mergedDefaults = mergePipelineDefaults(
+          pipelineDefaultsRef.current,
+          parsed.pipelineDefaults,
+        );
+        if (mergedDefaults) {
+          pipelineDefaultsRef.current = mergedDefaults;
+          setPipelineDefaults(mergedDefaults);
+          savePipelineDefaults(mergedDefaults);
+        }
+      }
+      if (parsed.threadPipelines) {
+        const mergedPipelines = mergeThreadPipelines(
+          threadPipelinesRef.current,
+          parsed.threadPipelines,
+        );
+        threadPipelinesRef.current = mergedPipelines;
+        setThreadPipelines(mergedPipelines);
+        saveThreadPipelines(mergedPipelines);
+      }
       scheduleBacklogSync();
       toastManager.add({
         type: "success",
@@ -1271,29 +1658,200 @@ export function KanbanPage() {
     });
   };
 
-  const renderThreadCard = (item: EnrichedThread) => (
-    <KanbanThreadCard
-      key={item.key}
-      lang={lang}
-      item={item}
-      isSelected={previewKey === item.key}
-      isEditing={editingThreadKey === item.key}
-      collections={visibleCollectionList}
-      tagMenuOpen={tagMenuThreadKey === item.key}
-      onDragStart={onDragStartThread}
-      onSelectPreview={selectThreadPreview}
-      onOpenFull={(target) => openThread(target.thread)}
-      onSettle={handleSettle}
-      onUnsettle={handleUnsettle}
-      onStartRename={startCardRename}
-      onCommitRename={commitCardRename}
-      onCancelRename={cancelCardRename}
-      onTogglePin={handleTogglePin}
-      onToggleTagMenu={(key) => setTagMenuThreadKey((cur) => (cur === key ? null : key))}
-      onCloseTagMenu={() => setTagMenuThreadKey(null)}
-      onToggleCollection={handleToggleThreadInCollection}
-    />
-  );
+  const handleToggleThreadPipelineDirect = (item: EnrichedThread) => {
+    const existing = threadPipelinesRef.current[item.key];
+    if (!existing) return;
+    setThreadPipelineEntry(item.key, {
+      ...existing,
+      direct: !existing.direct,
+    });
+  };
+
+  // Build compact fingerprint of direct-enabled thread run states for auto-advance
+  const directWatcherFingerprint = enrichedThreads
+    .filter((item) => threadPipelines[item.key]?.direct === true)
+    .map((item) => {
+      const p = threadPipelines[item.key]!;
+      return `${item.key}|${p.activeStage}|${item.isWorking ? 1 : 0}|${item.isError ? 1 : 0}|${item.needsInput ? 1 : 0}|${item.thread.latestRun?.completedAt ?? ""}|${item.thread.latestRun?.status ?? ""}`;
+    })
+    .join(";");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-advances Direct pipeline threads cleanly Execute -> Review -> Done
+  useEffect(() => {
+    if (!directWatcherFingerprint) return;
+    for (const item of enrichedThreads) {
+      const pipeline = threadPipelinesRef.current[item.key];
+      if (!pipeline?.direct) continue;
+      if (item.column === "archived") continue;
+      const completedAt = item.thread.latestRun?.completedAt ?? null;
+      const nextAction = shouldAutoAdvanceDirectStage({
+        direct: pipeline.direct,
+        activeStage: pipeline.activeStage,
+        isWorking: item.isWorking,
+        isError: item.isError,
+        needsInput: item.needsInput,
+        completedAt,
+        runStatus: item.thread.latestRun?.status ?? null,
+        columns: pipelineDefaultsRef.current.columns,
+        stages: pipeline.stages,
+      });
+      if (!nextAction || !completedAt) continue;
+
+      // Only trigger for runs that completed at or after this pipeline stage was set
+      const completedMs = Date.parse(completedAt);
+      const stageUpdatedMs = pipeline.updatedAt ? Date.parse(pipeline.updatedAt) : 0;
+      if (!Number.isFinite(completedMs) || completedMs < (Number.isFinite(stageUpdatedMs) ? stageUpdatedMs : 0)) {
+        continue;
+      }
+
+      const guardKey = `${pipeline.activeStage}:${completedAt}`;
+      if (autoAdvancedRef.current.get(item.key) === guardKey) continue;
+      autoAdvancedRef.current.set(item.key, guardKey);
+
+      if (nextAction === "done") {
+        handleSettle(item);
+        toastManager.add({
+          type: "success",
+          title: tk(lang, "Direct selesai → Done", "Direct finished → Done"),
+          description: item.thread.title,
+        });
+      } else {
+        void handleAdvanceThreadStage(item, nextAction);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [directWatcherFingerprint]);
+
+  const renderThreadCard = (item: EnrichedThread, pipelineStage?: PipelineStageId) => {
+    const pipeline = threadPipelines[item.key] ?? null;
+    const effectiveStage: PipelineStageId | null = pipeline?.activeStage ?? pipelineStage ?? null;
+    const orderedCols = getOrderedStageColumns(pipelineDefaults);
+    let stageBadge: ThreadCardStageBadge | undefined;
+    if (effectiveStage && (pipeline || pipelineStage)) {
+      const stageCfg = pipeline?.stages[effectiveStage] ?? pipelineDefaults.stages[effectiveStage];
+      const colMeta = findColumnMeta(pipelineDefaults, effectiveStage);
+      const nextStage: PipelineStageId | "done" | null = pipelineStage
+        ? (getNextStageFromColumns(
+            effectiveStage,
+            orderedCols,
+            pipeline?.stages ?? pipelineDefaults.stages,
+          ) ?? "done")
+        : null;
+      stageBadge = {
+        stage: effectiveStage,
+        label: colMeta?.label ?? stageLabel(effectiveStage, lang, orderedCols),
+        color: colMeta?.color,
+        botName: stageCfg?.botName ?? null,
+        direct: pipeline?.direct === true,
+        ...(pipelineStage && nextStage
+          ? {
+              nextLabel:
+                nextStage === "done"
+                  ? tk(lang, "Selesai", "Done")
+                  : stageLabel(nextStage, lang, orderedCols),
+              onAdvance: () => {
+                if (nextStage === "done") {
+                  handleSettle(item);
+                } else {
+                  void handleAdvanceThreadStage(item, nextStage);
+                }
+              },
+            }
+          : {}),
+      };
+    }
+    return (
+      <KanbanThreadCard
+        key={item.key}
+        lang={lang}
+        item={item}
+        isSelected={previewKey === item.key}
+        isEditing={editingThreadKey === item.key}
+        collections={visibleCollectionList}
+        tagMenuOpen={tagMenuThreadKey === item.key}
+        stageBadge={stageBadge}
+        onDragStart={onDragStartThread}
+        onSelectPreview={selectThreadPreview}
+        onOpenFull={(target) => openThread(target.thread)}
+        onSettle={handleSettle}
+        onUnsettle={handleUnsettle}
+        onStartRename={startCardRename}
+        onCommitRename={commitCardRename}
+        onCancelRename={cancelCardRename}
+        onTogglePin={handleTogglePin}
+        onToggleTagMenu={(key) => setTagMenuThreadKey((cur) => (cur === key ? null : key))}
+        onCloseTagMenu={() => setTagMenuThreadKey(null)}
+        onToggleCollection={handleToggleThreadInCollection}
+      />
+    );
+  };
+
+  const orderedPipelineColumns = getOrderedStageColumns(pipelineDefaults);
+  const visiblePipelineColumns = orderedPipelineColumns.filter((c) => c.visible);
+  const fallbackVisibleStageId = visiblePipelineColumns[0]?.id ?? "plan";
+  const pipelineStageItems: Record<string, EnrichedThread[]> = {};
+  for (const col of orderedPipelineColumns) {
+    pipelineStageItems[col.id] = [];
+  }
+  const hiddenThreadCounts = new Map<string, number>();
+  let hiddenPipelineThreadCount = 0;
+  const pipelineDoneItems: EnrichedThread[] = [];
+  for (const item of [...runningItems, ...confirmItems, ...viewedItems, ...archivedItems]) {
+    const pipeline = threadPipelines[item.key] ?? null;
+    if (item.column === "archived" || (item.column === "viewed" && !pipeline)) {
+      pipelineDoneItems.push(item);
+      continue;
+    }
+    const rawStage: PipelineStageId =
+      pipeline?.activeStage ?? (item.thread.interactionMode === "plan" ? "plan" : "code");
+    const colMeta = orderedPipelineColumns.find((c) => c.id === rawStage);
+    if (!colMeta) {
+      if (!pipelineStageItems[fallbackVisibleStageId]) {
+        pipelineStageItems[fallbackVisibleStageId] = [];
+      }
+      pipelineStageItems[fallbackVisibleStageId]!.push(item);
+      continue;
+    }
+    if (!colMeta.visible) {
+      hiddenThreadCounts.set(colMeta.id, (hiddenThreadCounts.get(colMeta.id) ?? 0) + 1);
+      hiddenPipelineThreadCount += 1;
+    }
+    if (!pipelineStageItems[colMeta.id]) pipelineStageItems[colMeta.id] = [];
+    pipelineStageItems[colMeta.id]!.push(item);
+  }
+
+  const onDropPipelineColumn = (e: DragEvent, targetCol: PipelineColumnId) => {
+    e.preventDefault();
+    setPipelineDragOverCol(null);
+    const kind = e.dataTransfer.getData("application/x-t3k-kind");
+    const id = e.dataTransfer.getData("application/x-t3k-id");
+    if (!kind || !id) return;
+
+    const isStageCol = targetCol !== "todo" && targetCol !== "done";
+    if (kind === "todo") {
+      const todo = todos.find((t) => t.id === id);
+      if (!todo) return;
+      if (isStageCol) {
+        void handleLaunchTodo(todo, targetCol);
+      } else if (targetCol === "done") {
+        handleDeleteTodo(todo.id);
+      }
+      return;
+    }
+
+    if (kind === "thread") {
+      const item = enrichedThreads.find((t) => t.key === id);
+      if (!item) return;
+      if (isStageCol) {
+        const currentPipeline = threadPipelinesRef.current[item.key];
+        if (!currentPipeline || currentPipeline.activeStage !== targetCol) {
+          void handleAdvanceThreadStage(item, targetCol);
+        }
+      } else if (targetCol === "done") {
+        handleSettle(item);
+      }
+    }
+  };
 
   return (
     <SidebarInset className="flex h-dvh min-w-0 flex-col overflow-hidden">
@@ -1323,8 +1881,17 @@ export function KanbanPage() {
         lastSyncError={lastSyncError}
         onSelectSyncAnchor={(projectKey) => updatePrefs({ backlogSyncProjectKey: projectKey })}
         onSyncNow={() => void runBacklogSync(activeSyncAnchor, { writeIfChanged: true })}
-        onExportBacklog={() => downloadBacklogJson(todosRef.current, collectionsRef.current)}
+        onExportBacklog={() =>
+          downloadBacklogJson(
+            todosRef.current,
+            collectionsRef.current,
+            pipelineDefaultsRef.current,
+            threadPipelinesRef.current,
+          )
+        }
         onImportBacklog={(file) => void handleImportBacklog(file)}
+        onOpenManagePipelineColumns={() => setManagingPipelineColumns(true)}
+        hiddenPipelineThreadCount={hiddenPipelineThreadCount}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden bg-background">
@@ -1355,6 +1922,7 @@ export function KanbanPage() {
                 totalTodoCount={todoCounts.all}
                 highPriorityCount={todoCounts.high}
                 visibleTodos={visibleManualTodos}
+                pipelineColumns={pipelineDefaults.columns}
                 onOpenNewTask={() => setAddingTodo(true)}
                 onCollapse={() => updatePrefs({ showTodoColumn: false })}
                 onDragStartTodo={onDragStartTodo}
@@ -1387,7 +1955,7 @@ export function KanbanPage() {
                 </span>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
-                {runningItems.map(renderThreadCard)}
+                {runningItems.map((item) => renderThreadCard(item))}
                 {runningItems.length === 0 ? (
                   <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
                     {tk(lang, "Tidak ada thread berjalan", "No running threads")}
@@ -1436,7 +2004,7 @@ export function KanbanPage() {
                 ) : null}
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
-                {confirmItems.map(renderThreadCard)}
+                {confirmItems.map((item) => renderThreadCard(item))}
                 {confirmItems.length === 0 ? (
                   <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
                     {tk(lang, "Semua sudah ditinjau", "All caught up")}
@@ -1505,7 +2073,7 @@ export function KanbanPage() {
                   ) : null}
                 </div>
                 <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
-                  {col4Items.map(renderThreadCard)}
+                  {col4Items.map((item) => renderThreadCard(item))}
                   {col4Items.length === 0 ? (
                     <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
                       <span>
@@ -1519,6 +2087,41 @@ export function KanbanPage() {
               </section>
             ) : null}
           </div>
+        ) : prefs.view === "pipeline" ? (
+          <KanbanPipelineView
+            lang={lang}
+            defaultEnvironmentId={
+              projectMap.get(defaultNewTaskProjectKey)?.project.environmentId ??
+              activeProjects[0]?.project.environmentId ??
+              null
+            }
+            bots={threebotBots}
+            pipelineDefaults={pipelineDefaults}
+            onUpdateStageDefault={updatePipelineStageDefault}
+            todoCategory={prefs.todoCategory}
+            onChangeTodoCategory={(category) => updatePrefs({ todoCategory: category })}
+            totalTodoCount={todoCounts.all}
+            highPriorityCount={todoCounts.high}
+            visibleTodos={visibleManualTodos}
+            showTodoColumn={prefs.showTodoColumn}
+            onCollapseTodo={() => updatePrefs({ showTodoColumn: false })}
+            stageItems={pipelineStageItems}
+            doneItems={pipelineDoneItems}
+            dragOverCol={pipelineDragOverCol}
+            onSetDragOverCol={setPipelineDragOverCol}
+            onDropOnColumn={onDropPipelineColumn}
+            onDragStartTodo={onDragStartTodo}
+            onOpenNewTask={() => setAddingTodo(true)}
+            onDeleteTodo={handleDeleteTodo}
+            onUpdateTodo={handleUpdateTodo}
+            onLaunchTodo={(todo) =>
+              void handleLaunchTodo(
+                todo,
+                getFirstEnabledStage(pipelineDefaults.stages, pipelineDefaults.columns),
+              )
+            }
+            renderCard={(item, stage) => renderThreadCard(item, stage)}
+          />
         ) : prefs.view === "projects" ? (
           <KanbanProjectsView
             lang={lang}
@@ -1571,6 +2174,8 @@ export function KanbanPage() {
               label: `${p.project.title} · ${shortenHost(p.hostLabel)}`,
             }))}
             defaultProjectKey={defaultNewTaskProjectKey}
+            threebotBots={threebotBots}
+            pipelineDefaults={pipelineDefaults}
             onClose={() => setAddingTodo(false)}
             onQueueTask={handleQueueNewTask}
             onLaunchNow={(payload) => void handleLaunchNewTaskNow(payload)}
@@ -1597,6 +2202,20 @@ export function KanbanPage() {
               column: previewItem.column,
             }}
             remainingConfirmCount={confirmItems.length}
+            pipeline={threadPipelines[previewItem.key] ?? null}
+            pipelineColumns={pipelineDefaults.columns}
+            onAdvancePipelineStage={(stage) => void handleAdvanceThreadStage(previewItem, stage)}
+            onTogglePipelineDirect={() => handleToggleThreadPipelineDirect(previewItem)}
+            onAttachDefaultPipeline={() =>
+              setThreadPipelineEntry(
+                previewItem.key,
+                buildPipelineFromDefaults(
+                  pipelineDefaultsRef.current,
+                  previewItem.thread.title,
+                  nowIsoString(),
+                ),
+              )
+            }
             {...(previewIndex >= 0 && orderedVisibleThreads.length > 1
               ? {
                   onPrev: () => stepPreview(-1),
@@ -1611,6 +2230,23 @@ export function KanbanPage() {
             onUnsettle={() => handleUnsettle(previewItem)}
             onTogglePin={() => handleTogglePin(previewItem)}
             onRename={(nextTitle) => handleRenameThread(previewItem, nextTitle)}
+          />
+        ) : null}
+
+        {managingPipelineColumns ? (
+          <KanbanPipelineColumnsModal
+            lang={lang}
+            environmentId={
+              projectMap.get(defaultNewTaskProjectKey)?.project.environmentId ??
+              activeProjects[0]?.project.environmentId ??
+              null
+            }
+            bots={threebotBots}
+            allSkills={allThreebotSkills}
+            defaults={pipelineDefaults}
+            hiddenThreadCounts={hiddenThreadCounts}
+            onSave={handleSavePipelineColumns}
+            onClose={() => setManagingPipelineColumns(false)}
           />
         ) : null}
       </div>

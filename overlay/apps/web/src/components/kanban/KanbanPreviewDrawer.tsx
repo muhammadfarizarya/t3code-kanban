@@ -33,8 +33,10 @@ import type {
 import * as Option from "effect/Option";
 import {
   AlertTriangleIcon,
+  ArrowRightIcon,
   ArrowUpIcon,
   ArrowUpRightIcon,
+  BotIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -43,6 +45,8 @@ import {
   ListChecksIcon,
   Loader2Icon,
   PencilIcon,
+  WorkflowIcon,
+  ZapIcon,
   PinIcon,
   PlayIcon,
   RotateCcwIcon,
@@ -106,6 +110,16 @@ import {
 } from "./kanbanAttachments";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker } from "./KanbanModelPicker";
+import {
+  DEFAULT_PIPELINE_COLUMNS,
+  type KanbanTaskPipeline,
+  type PipelineColumnMeta,
+  type PipelineStageId,
+  columnColorClasses,
+  getNextPipelineStage,
+  stageLabel,
+} from "./kanbanThreebot";
+import { formatModelTag } from "./kanbanTypes";
 import { KanbanVoiceButton } from "./KanbanVoiceButton";
 
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
@@ -144,6 +158,11 @@ interface KanbanPreviewDrawerProps {
   readonly lang: KanbanLang;
   readonly item: PreviewThreadItem;
   readonly remainingConfirmCount?: number;
+  readonly pipeline?: KanbanTaskPipeline | null;
+  readonly pipelineColumns?: readonly PipelineColumnMeta[];
+  readonly onAdvancePipelineStage?: (stage: PipelineStageId) => void;
+  readonly onTogglePipelineDirect?: () => void;
+  readonly onAttachDefaultPipeline?: () => void;
   readonly onPrev?: () => void;
   readonly onNext?: () => void;
   readonly onClose: () => void;
@@ -333,6 +352,11 @@ export function KanbanPreviewDrawer({
   lang,
   item,
   remainingConfirmCount = 0,
+  pipeline = null,
+  pipelineColumns,
+  onAdvancePipelineStage,
+  onTogglePipelineDirect,
+  onAttachDefaultPipeline,
   onPrev,
   onNext,
   onClose,
@@ -1174,6 +1198,116 @@ export function KanbanPreviewDrawer({
               </Button>
             </div>
           </div>
+
+          {pipeline ? (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/65 bg-muted/25 px-2.5 py-1.5 text-2xs">
+              <WorkflowIcon className="size-3 shrink-0 text-muted-foreground" />
+              {(() => {
+                const orderedCols = (
+                  pipelineColumns?.length ? pipelineColumns : DEFAULT_PIPELINE_COLUMNS
+                ).filter((c) => c.visible && pipeline.stages[c.id]?.enabled !== false);
+                return orderedCols.map((col, idx) => {
+                  const stage = col.id;
+                  const cfg = pipeline.stages[stage];
+                  const isActive = pipeline.activeStage === stage;
+                  const isDone = pipeline.completedStages.includes(stage);
+                  const modelTag = formatModelTag(cfg?.modelSelection?.model ?? "");
+                  const palette = columnColorClasses(col.color);
+                  return (
+                    <div key={stage} className="inline-flex items-center gap-1">
+                      {idx > 0 ? (
+                        <ChevronRightIcon className="size-3 text-muted-foreground/50" />
+                      ) : null}
+                      <button
+                        type="button"
+                        disabled={item.isWorking || !onAdvancePipelineStage}
+                        onClick={() => onAdvancePipelineStage?.(stage)}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 transition-colors disabled:opacity-60",
+                          isActive
+                            ? cn("font-semibold", palette.badge)
+                            : isDone
+                              ? "border-success/35 bg-success/10 text-success"
+                              : "border-border/60 bg-background/70 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {isDone ? <CheckIcon className="size-2.5" /> : null}
+                        <span>{col.label}</span>
+                        {cfg?.botName ? (
+                          <span className="inline-flex items-center gap-0.5 opacity-85">
+                            <BotIcon className="size-2.5" />
+                            {cfg.botName}
+                          </span>
+                        ) : null}
+                        {modelTag ? (
+                          <span className="font-mono text-[10px] opacity-70">{modelTag}</span>
+                        ) : null}
+                      </button>
+                    </div>
+                  );
+                });
+              })()}
+              {onTogglePipelineDirect ? (
+                <button
+                  type="button"
+                  onClick={onTogglePipelineDirect}
+                  aria-label={tk(
+                    lang,
+                    "Direct: otomatis lanjut antar tahap aktif",
+                    "Direct: auto-advance across active stages",
+                  )}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-2xs font-medium transition-colors",
+                    pipeline.direct
+                      ? "border-success/45 bg-success/12 text-success"
+                      : "border-border/60 bg-background/70 text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <ZapIcon className="size-2.5" />
+                  <span>{tk(lang, "Direct", "Direct")}</span>
+                </button>
+              ) : null}
+              {(() => {
+                const nextStage = getNextPipelineStage(pipeline, pipelineColumns);
+                if (!nextStage || !onAdvancePipelineStage) return null;
+                const nextCfg = pipeline.stages[nextStage];
+                const nextModel = formatModelTag(nextCfg?.modelSelection?.model ?? "");
+                return (
+                  <button
+                    type="button"
+                    disabled={item.isWorking}
+                    onClick={() => onAdvancePipelineStage(nextStage)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-0.5 font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    <span>
+                      {tk(
+                        lang,
+                        `Lanjut ke ${stageLabel(nextStage, lang, pipelineColumns)}`,
+                        `Advance to ${stageLabel(nextStage, lang, pipelineColumns)}`,
+                      )}
+                      {nextModel ? ` (${nextModel})` : ""}
+                    </span>
+                    <ArrowRightIcon className="size-3" />
+                  </button>
+                );
+              })()}
+            </div>
+          ) : onAttachDefaultPipeline ? (
+            <div className="flex items-center gap-1.5 text-2xs">
+              <button
+                type="button"
+                onClick={onAttachDefaultPipeline}
+                className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 py-0.5 text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+              >
+                <WorkflowIcon className="size-3" />
+                {tk(
+                  lang,
+                  "Aktifkan Pipeline (Plan → Execute)",
+                  "Enable Pipeline (Plan → Execute)",
+                )}
+              </button>
+            </div>
+          ) : null}
 
           {item.thread.goal?.objective ||
           item.needsInput ||

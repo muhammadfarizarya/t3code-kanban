@@ -1,7 +1,9 @@
 /* oxlint-disable shadcn/no-arbitrary-values -- compact card typography and hairline shadow */
 import { type DragEvent, useEffect, useState } from "react";
 import {
+  ArrowRightIcon,
   ArrowUpRightIcon,
+  BotIcon,
   CheckIcon,
   CircleCheckIcon,
   GitBranchIcon,
@@ -16,6 +18,12 @@ import { cn } from "~/lib/utils";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import type { KanbanCollection } from "./kanbanStorage";
+import {
+  type PipelineColumnColor,
+  type PipelineStageId,
+  columnColorClasses,
+  stageLabel,
+} from "./kanbanThreebot";
 import { type EnrichedThread, extractCardSnippet, formatAge, formatModelTag } from "./kanbanTypes";
 
 function formatElapsedCompact(seconds: number): string {
@@ -75,6 +83,16 @@ function LiveElapsedBadge({
   );
 }
 
+export interface ThreadCardStageBadge {
+  readonly stage: PipelineStageId;
+  readonly label?: string | undefined;
+  readonly color?: PipelineColumnColor | undefined;
+  readonly botName?: string | null | undefined;
+  readonly direct?: boolean | undefined;
+  readonly nextLabel?: string | undefined;
+  readonly onAdvance?: (() => void) | undefined;
+}
+
 export interface KanbanThreadCardProps {
   readonly lang: KanbanLang;
   readonly item: EnrichedThread;
@@ -82,6 +100,7 @@ export interface KanbanThreadCardProps {
   readonly isEditing: boolean;
   readonly collections: readonly KanbanCollection[];
   readonly tagMenuOpen: boolean;
+  readonly stageBadge?: ThreadCardStageBadge | undefined;
   readonly onDragStart: (e: DragEvent, item: EnrichedThread) => void;
   readonly onSelectPreview: (key: string) => void;
   readonly onOpenFull: (item: EnrichedThread) => void;
@@ -103,6 +122,7 @@ export function KanbanThreadCard({
   isEditing,
   collections,
   tagMenuOpen,
+  stageBadge,
   onDragStart,
   onSelectPreview,
   onOpenFull,
@@ -331,8 +351,53 @@ export function KanbanThreadCard({
         </div>
       ) : null}
 
-      {linkedCols.length > 0 ? (
-        <div className="mt-1.5 flex flex-wrap gap-1">
+      {linkedCols.length > 0 || stageBadge ? (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+          {stageBadge ? (
+            <>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase",
+                  columnColorClasses(
+                    stageBadge.color ??
+                      (stageBadge.stage === "plan"
+                        ? "info"
+                        : stageBadge.stage === "code"
+                          ? "primary"
+                          : stageBadge.stage === "review"
+                            ? "warning"
+                            : "purple"),
+                  ).badge,
+                )}
+              >
+                {stageBadge.label ?? stageLabel(stageBadge.stage, lang)}
+              </span>
+              {stageBadge.direct ? (
+                <span className="inline-flex items-center rounded-md bg-success/12 px-1.5 py-0.5 text-[10px] font-semibold text-success">
+                  {"DIRECT"}
+                </span>
+              ) : null}
+              {stageBadge.botName ? (
+                <span className="inline-flex items-center gap-0.5 rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] text-foreground/85">
+                  <BotIcon className="size-2.5 opacity-75" />
+                  {stageBadge.botName}
+                </span>
+              ) : null}
+              {stageBadge.onAdvance && stageBadge.nextLabel ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    stageBadge.onAdvance?.();
+                  }}
+                  className="ml-auto inline-flex items-center gap-0.5 rounded-md border border-border/70 bg-background/85 px-1.5 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-primary"
+                >
+                  <span>{stageBadge.nextLabel}</span>
+                  <ArrowRightIcon className="size-2.5" />
+                </button>
+              ) : null}
+            </>
+          ) : null}
           {linkedCols.map((c) => (
             <span
               key={c.id}

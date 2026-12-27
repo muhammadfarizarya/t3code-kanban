@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal Chinese kanban fork */
-import type { EnvironmentId, ModelSelection, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { FolderIcon, GitBranchIcon, ListPlusIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -15,7 +16,7 @@ import {
   revokeKanbanAttachments,
   stageKanbanFiles,
 } from "./kanbanAttachments";
-import { tk, useKanbanLang } from "./kanbanI18n";
+import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker, loadLastKanbanModel } from "./KanbanModelPicker";
 import type { KanbanPriority } from "./kanbanStorage";
 import { KanbanVoiceButton } from "./KanbanVoiceButton";
@@ -40,6 +41,7 @@ export interface NewTaskDraftPayload {
 }
 
 interface KanbanNewTaskModalProps {
+  readonly lang: KanbanLang;
   readonly projectOptions: readonly NewTaskProjectOption[];
   readonly defaultProjectKey: string;
   readonly onClose: () => void;
@@ -48,13 +50,13 @@ interface KanbanNewTaskModalProps {
 }
 
 export function KanbanNewTaskModal({
+  lang,
   projectOptions,
   defaultProjectKey,
   onClose,
   onQueueTask,
   onLaunchNow,
 }: KanbanNewTaskModalProps) {
-  const lang = useKanbanLang();
   const initialProjectKey = defaultProjectKey || projectOptions[0]?.key || "";
   const initialEnvId =
     projectOptions.find((p) => p.key === initialProjectKey)?.environmentId ?? null;
@@ -109,7 +111,11 @@ export function KanbanNewTaskModal({
 
   const addFiles = async (rawFiles: readonly File[]) => {
     if (rawFiles.length === 0) return;
-    const { added, warnings } = await stageKanbanFiles(rawFiles, attachmentsRef.current.length);
+    const { added, warnings } = await stageKanbanFiles(
+      rawFiles,
+      attachmentsRef.current.length,
+      lang,
+    );
     for (const warning of warnings) {
       toastManager.add({ type: "error", title: warning });
     }
@@ -162,7 +168,7 @@ export function KanbanNewTaskModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="新建任务"
+      aria-label={tk(lang, "Tugas baru", "New task")}
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-4 backdrop-blur-md"
     >
@@ -194,17 +200,17 @@ export function KanbanNewTaskModal({
         {/* Top bar */}
         <div className="flex items-center justify-between gap-2 border-b border-border/55 px-6 py-3.5">
           <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <span>{tk(lang, "新建任务", "New task")}</span>
+            <span>{tk(lang, "Tugas baru", "New task")}</span>
             {dragOver ? (
               <span className="rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium text-primary">
-                {tk(lang, "松开即可附加图片或文件", "Drop to attach files")}
+                {tk(lang, "Lepas untuk melampirkan file", "Drop to attach files")}
               </span>
             ) : null}
           </div>
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={tk(lang, "关闭新建弹窗", "Close new task modal")}
+            aria-label={tk(lang, "Tutup modal tugas baru", "Close new task modal")}
             onClick={onClose}
           >
             <XIcon className="size-4" />
@@ -228,10 +234,14 @@ export function KanbanNewTaskModal({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                handleLaunch();
+                if (e.metaKey || e.ctrlKey) {
+                  handleLaunch();
+                } else {
+                  handleQueue();
+                }
               }
             }}
-            placeholder={tk(lang, "任务标题…", "Task title…")}
+            placeholder={tk(lang, "Judul tugas…", "Task title…")}
             className="w-full bg-transparent text-base font-semibold tracking-tight text-foreground outline-none placeholder:text-muted-foreground/55"
           />
 
@@ -250,19 +260,23 @@ export function KanbanNewTaskModal({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                handleLaunch();
+                if (e.metaKey || e.ctrlKey) {
+                  handleLaunch();
+                } else {
+                  handleQueue();
+                }
               }
             }}
             placeholder={tk(
               lang,
-              "补充细节，支持粘贴截图或拖入文件…",
-              "Add details, paste screenshots, or drop files…",
+              "Detail (Enter = simpan ke Todo, Cmd/Ctrl+Enter = jalankan AI, Shift+Enter = baris baru)…",
+              "Details (Enter = save to Todo, Cmd/Ctrl+Enter = run AI, Shift+Enter = newline)…",
             )}
             className="min-h-24 w-full resize-none rounded-xl border border-border/65 bg-muted/20 px-3.5 py-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground/65 focus:border-ring focus:bg-background"
           />
 
           {attachments.length > 0 ? (
-            <KanbanAttachmentTray attachments={attachments} onRemove={removeAttachment} />
+            <KanbanAttachmentTray lang={lang} attachments={attachments} onRemove={removeAttachment} />
           ) : null}
 
           {/* Project, Model, Priority, Worktree controls */}
@@ -283,6 +297,7 @@ export function KanbanNewTaskModal({
             </label>
 
             <KanbanModelPicker
+              lang={lang}
               environmentId={selectedProject?.environmentId ?? null}
               value={modelSelection}
               onChange={setModelSelection}
@@ -292,9 +307,9 @@ export function KanbanNewTaskModal({
             <div className="inline-flex h-7.5 items-center rounded-lg border border-border/70 bg-muted/35 p-0.5 text-2xs">
               {(
                 [
-                  ["high", tk(lang, "高优", "High")],
-                  ["normal", tk(lang, "普通", "Normal")],
-                  ["low", tk(lang, "低优", "Low")],
+                  ["high", tk(lang, "Tinggi", "High")],
+                  ["normal", tk(lang, "Normal", "Normal")],
+                  ["low", tk(lang, "Rendah", "Low")],
                 ] as const
               ).map(([p, label]) => (
                 <button
@@ -320,7 +335,7 @@ export function KanbanNewTaskModal({
               onClick={() => setUseWorktree((v) => !v)}
               aria-label={tk(
                 lang,
-                "为本次任务新建独立 Git Worktree 分支",
+                "Buat branch Git worktree terpisah untuk tugas ini",
                 "Create isolated Git worktree branch for this task",
               )}
               className={cn(
@@ -331,7 +346,7 @@ export function KanbanNewTaskModal({
               )}
             >
               <GitBranchIcon className="size-3" />
-              <span>{tk(lang, "新开 Worktree", "Worktree")}</span>
+              <span>{tk(lang, "Worktree baru", "Worktree")}</span>
             </button>
           </div>
         </div>
@@ -340,7 +355,8 @@ export function KanbanNewTaskModal({
         <div className="flex items-center justify-between gap-2 border-t border-border/55 bg-muted/15 px-6 py-3.5">
           <div className="flex items-center gap-1.5">
             <KanbanAttachButton
-              label={tk(lang, "附件", "Attach")}
+              lang={lang}
+              label={tk(lang, "Lampirkan", "Attach")}
               onFilesSelected={(files) => void addFiles(files)}
             />
             {selectedProject ? (
@@ -352,19 +368,19 @@ export function KanbanNewTaskModal({
                 value={prompt}
                 textareaRef={promptRef}
                 onChange={setPrompt}
-                label={tk(lang, "新建任务", "New task")}
+                label={tk(lang, "Tugas baru", "New task")}
               />
             ) : null}
           </div>
 
           <div className="flex items-center gap-2">
-            <Button size="xs" variant="outline" disabled={!canSubmit} onClick={handleQueue}>
-              <ListPlusIcon className="size-3.5" />
-              {tk(lang, "加入待处理", "Queue in Todo")}
-            </Button>
-            <Button size="xs" disabled={!canSubmit} onClick={handleLaunch}>
+            <Button size="xs" variant="outline" disabled={!canSubmit} onClick={handleLaunch}>
               <SendHorizontalIcon className="size-3.5" />
-              {tk(lang, "立即交给 AI", "Launch now")}
+              {tk(lang, "Jalankan (⌘↵)", "Launch now (⌘↵)")}
+            </Button>
+            <Button size="xs" disabled={!canSubmit} onClick={handleQueue}>
+              <ListPlusIcon className="size-3.5" />
+              {tk(lang, "Simpan ke Todo (↵)", "Save to Todo (↵)")}
             </Button>
           </div>
         </div>

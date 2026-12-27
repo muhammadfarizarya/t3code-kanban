@@ -1,0 +1,262 @@
+import {
+  executeAtomQuery,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
+
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { projectEnvironment } from "../../state/projects";
+import {
+  type KanbanCollection,
+  type KanbanTodoItem,
+  nowIsoString,
+} from "./kanbanStorage";
+
+export const BACKLOG_SYNC_RELATIVE_PATH = ".t3-kanban/backlog.json";
+const TOMBSTONE_TTL_MS = 30 * 24 * 3_600_000;
+
+export type BacklogSyncPhase = "off" | "idle" | "syncing" | "synced" | "error";
+
+export interface BacklogSyncAnchor {
+  readonly projectKey: string;
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly label: string;
+}
+
+export interface KanbanBacklogFile {
+  readonly version: 1;
+  readonly updatedAt: string;
+  readonly todos: readonly KanbanTodoItem[];
+  readonly collections: readonly KanbanCollection[];
+}
+
+export interface BacklogSyncSnapshot {
+  readonly todos: readonly KanbanTodoItem[];
+  readonly collections: readonly KanbanCollection[];
+  readonly revision: string | null;
+  readonly syncedAt: string;
+}
+
+function itemTimestampMs(item: {
+  readonly updatedAt?: string | undefined;
+  readonly createdAt?: string | undefined;
+  readonly deletedAt?: string | undefined;
+}): number {
+  const candidates = [item.deletedAt, item.updatedAt, item.createdAt];
+  let best = 0;
+  for (const value of candidates) {
+    if (!value) continue;
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms) && ms > best) best = ms;
+  }
+  return best;
+}
+
+export function mergeSyncedRecords<
+  T extends {
+    readonly id: string;
+    readonly updatedAt?: string | undefined;
+    readonly createdAt?: string | undefined;
+    readonly deletedAt?: string | undefined;
+  },
+>(local: readonly T[], remote: readonly T[]): readonly T[] {
+  const byId = new Map<string, T>();
+  for (const item of remote) {
+    if (!item || typeof item.id !== "string") continue;
+    byId.set(item.id, item);
+  }
+  for (const item of local) {
+    if (!item || typeof item.id !== "string") continue;
+    const existing = byId.get(item.id);
+    if (!existing || itemTimestampMs(item) >= itemTimestampMs(existing)) {
+      byId.set(item.id, item);
+    }
+  }
+  const cutoffMs = Date.now() - TOMBSTONE_TTL_MS;
+  const merged = [...byId.values()].filter((item) => {
+    if (!item.deletedAt) return true;
+    const deletedMs = Date.parse(item.deletedAt);
+    return Number.isFinite(deletedMs) && deletedMs >= cutoffMs;
+  });
+  merged.sort((a, b) => itemTimestampMs(b) - itemTimestampMs(a));
+  return merged;
+}
+
+export function visibleTodos(items: readonly KanbanTodoItem[]): readonly KanbanTodoItem[] {
+  return items.filter((item) => !item.deletedAt);
+}
+
+export function visibleCollections(
+  items: readonly KanbanCollection[],
+): readonly KanbanCollection[] {
+  return items.filter((item) => !item.deletedAt);
+}
+
+export function parseBacklogFile(raw: string): KanbanBacklogFile | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const record = parsed as Partial<KanbanBacklogFile>;
+    const todos = Array.isArray(record.todos) ? (record.todos as KanbanTodoItem[]) : [];
+    const collections = Array.isArray(record.collections)
+      ? (record.collections as KanbanCollection[])
+      : [];
+    return {
+      version: 1,
+      updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : nowIsoString(),
+      todos,
+      collections,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function serializeBacklogFile(
+  todos: readonly KanbanTodoItem[],
+  collections: readonly KanbanCollection[],
+): string {
+  const payload: KanbanBacklogFile = {
+    version: 1,
+    updatedAt: nowIsoString(),
+    todos,
+    collections,
+  };
+  return `${JSON.stringify(payload, null, 2)}\n`;
+}
+
+export async function readRemoteBacklog(anchor: BacklogSyncAnchor): Promise<{
+  readonly exists: boolean;
+  readonly revision: string | null;
+  readonly data: KanbanBacklogFile;
+}> {
+  const result = await executeAtomQuery(
+    appAtomRegistry,
+    projectEnvironment.readFile({
+      environmentId: anchor.environmentId,
+      input: {
+        cwd: anchor.cwd,
+        relativePath: BACKLOG_SYNC_RELATIVE_PATH,
+        allowMissing: true,
+      },
+    }),
+    { label: "Read Kanban backlog", reportFailure: false, refresh: true },
+  );
+
+  if (result._tag === "Failure") {
+    const err = squashAtomCommandFailure(result);
+    throw err instanceof Error ? err : new Error("Failed to read backlog file");
+  }
+
+  const value = result.value;
+  if (value.exists === false || value.contents.trim().length === 0) {
+    return {
+      exists: false,
+      revision: null,
+      data: { version: 1, updatedAt: nowIsoString(), todos: [], collections: [] },
+    };
+  }
+
+  const parsed = parseBacklogFile(value.contents);
+  if (!parsed) {
+    throw new Error("Invalid JSON in .t3-kanban/backlog.json");
+  }
+
+  return {
+    exists: true,
+    revision: fileContentRevision(value.contents),
+    data: parsed,
+  };
+}
+
+function isChangedOnDiskError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  if ("failure" in error && (error as { failure?: unknown }).failure === "changed_on_disk") {
+    return true;
+  }
+  if (error instanceof Error && error.message.includes("changed_on_disk")) return true;
+  return false;
+}
+
+export async function syncKanbanBacklog(input: {
+  readonly anchor: BacklogSyncAnchor;
+  readonly localTodos: readonly KanbanTodoItem[];
+  readonly localCollections: readonly KanbanCollection[];
+  readonly writeIfChanged?: boolean;
+}): Promise<BacklogSyncSnapshot> {
+  const { anchor, localTodos, localCollections, writeIfChanged = true } = input;
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const remote = await readRemoteBacklog(anchor);
+    const mergedTodos = mergeSyncedRecords(localTodos, remote.data.todos);
+    const mergedCollections = mergeSyncedRecords(localCollections, remote.data.collections);
+
+    const nextContents = serializeBacklogFile(mergedTodos, mergedCollections);
+    const nextRevision = fileContentRevision(nextContents);
+
+    const remoteMatchesMerged =
+      remote.exists &&
+      JSON.stringify(remote.data.todos) === JSON.stringify(mergedTodos) &&
+      JSON.stringify(remote.data.collections) === JSON.stringify(mergedCollections);
+
+    if (!writeIfChanged || remoteMatchesMerged) {
+      return {
+        todos: mergedTodos,
+        collections: mergedCollections,
+        revision: remote.revision,
+        syncedAt: nowIsoString(),
+      };
+    }
+
+    const writeResult = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.writeFile,
+      {
+        environmentId: anchor.environmentId,
+        input: {
+          cwd: anchor.cwd,
+          relativePath: BACKLOG_SYNC_RELATIVE_PATH,
+          contents: nextContents,
+          ...(remote.revision ? { ifRevisions: [remote.revision] } : {}),
+        },
+      },
+      { label: "Save Kanban backlog", reportFailure: false },
+    );
+
+    if (writeResult._tag === "Success") {
+      return {
+        todos: mergedTodos,
+        collections: mergedCollections,
+        revision: nextRevision,
+        syncedAt: nowIsoString(),
+      };
+    }
+
+    const err = squashAtomCommandFailure(writeResult);
+    if (attempt === 0 && isChangedOnDiskError(err)) {
+      continue;
+    }
+    throw err instanceof Error ? err : new Error("Failed to write backlog file");
+  }
+
+  throw new Error("Backlog sync conflict persisted after retry");
+}
+
+export function downloadBacklogJson(
+  todos: readonly KanbanTodoItem[],
+  collections: readonly KanbanCollection[],
+): void {
+  const contents = serializeBacklogFile(visibleTodos(todos), visibleCollections(collections));
+  const blob = new Blob([contents], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `t3code-kanban-backlog-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

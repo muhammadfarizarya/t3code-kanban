@@ -7,15 +7,11 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
@@ -56,11 +52,21 @@ import {
 } from "./kanbanAttachments";
 import { tk, useKanbanLang } from "./kanbanI18n";
 import { KanbanHeaderBar } from "./KanbanHeaderBar";
+import {
+  type BacklogSyncAnchor,
+  type BacklogSyncPhase,
+  downloadBacklogJson,
+  mergeSyncedRecords,
+  parseBacklogFile,
+  syncKanbanBacklog,
+  visibleCollections as filterVisibleCollections,
+  visibleTodos as filterVisibleTodos,
+} from "./kanbanBacklogSync";
 import { loadLastKanbanModel } from "./KanbanModelPicker";
 import { KanbanNewTaskModal, type NewTaskDraftPayload } from "./KanbanNewTaskModal";
 import { KanbanPreviewDrawer } from "./KanbanPreviewDrawer";
 import { KanbanThreadCard } from "./KanbanThreadCard";
-import { KanbanTodoColumn } from "./KanbanTodoColumn";
+import { KanbanTodoColumn, type KanbanTodoEditPatch } from "./KanbanTodoColumn";
 import {
   COLLECTION_COLORS,
   consumePendingKanbanPreview,
@@ -68,6 +74,7 @@ import {
   loadKanbanCollections,
   loadKanbanPrefs,
   loadKanbanTodos,
+  notifyKanbanPrefsChanged,
   nowIsoString,
   playSoftNotificationTone,
   saveKanbanCollections,
@@ -84,15 +91,14 @@ import {
   type EnrichedThread,
   type ProjectSummaryEntry,
   SEVEN_DAYS_MS,
+  classifyThreadAttention,
   formatAge,
   hashColor,
   isAutomatedThread,
-  isCompletedRunStatus,
   shortenHost,
 } from "./kanbanTypes";
 
 export function KanbanPage() {
-  const lang = useKanbanLang();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
   const projects = useProjects();
@@ -107,9 +113,21 @@ export function KanbanPage() {
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata);
 
   const [prefs, setPrefs] = useState<KanbanPrefs>(loadKanbanPrefs);
+  const lang = useKanbanLang(prefs.lang);
   const [todos, setTodos] = useState<readonly KanbanTodoItem[]>(loadKanbanTodos);
   const [collections, setCollections] =
     useState<readonly KanbanCollection[]>(loadKanbanCollections);
+  const [syncPhase, setSyncPhase] = useState<BacklogSyncPhase>(() =>
+    prefs.backlogSyncProjectKey ? "idle" : "off",
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const todosRef = useRef<readonly KanbanTodoItem[]>(todos);
+  const collectionsRef = useRef<readonly KanbanCollection[]>(collections);
+  const syncTimerRef = useRef<number | null>(null);
+  const syncInFlightRef = useRef(false);
+  todosRef.current = todos;
+  collectionsRef.current = collections;
   const [search, setSearch] = useState("");
   const [dragOverCol, setDragOverCol] = useState<BoardColumnId | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(new Set());
@@ -169,6 +187,9 @@ export function KanbanPage() {
       saveKanbanPrefs(next);
       return next;
     });
+    if (patch.lang !== undefined || patch.scope !== undefined) {
+      window.setTimeout(() => notifyKanbanPrefsChanged(), 0);
+    }
   };
 
   const envLabelMap = new Map<EnvironmentId, string>();
@@ -181,9 +202,101 @@ export function KanbanPage() {
     .map((p) => ({
       project: p,
       key: `${p.environmentId}:${p.id}`,
-      hostLabel: envLabelMap.get(p.environmentId) ?? "本机",
+      hostLabel: envLabelMap.get(p.environmentId) ?? "Local",
       color: hashColor(`${p.environmentId}:${p.id}`),
     }));
+
+  const syncAnchors: BacklogSyncAnchor[] = activeProjects
+    .filter((p) => Boolean(p.project.workspaceRoot))
+    .map((p) => ({
+      projectKey: p.key,
+      environmentId: p.project.environmentId,
+      cwd: p.project.workspaceRoot!,
+      label: `${p.project.title} · ${shortenHost(p.hostLabel)}`,
+    }));
+
+  const activeSyncAnchor =
+    (prefs.backlogSyncProjectKey
+      ? syncAnchors.find((a) => a.projectKey === prefs.backlogSyncProjectKey)
+      : null) ?? null;
+
+  const runBacklogSync = async (
+    anchor: BacklogSyncAnchor | null,
+    opts?: { readonly writeIfChanged?: boolean; readonly silent?: boolean },
+  ) => {
+    if (!anchor) {
+      setSyncPhase("off");
+      setLastSyncError(null);
+      return;
+    }
+    if (syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
+    setSyncPhase("syncing");
+    try {
+      const snap = await syncKanbanBacklog({
+        anchor,
+        localTodos: todosRef.current,
+        localCollections: collectionsRef.current,
+        writeIfChanged: opts?.writeIfChanged ?? true,
+      });
+      todosRef.current = snap.todos;
+      collectionsRef.current = snap.collections;
+      setTodos(snap.todos);
+      saveKanbanTodos(snap.todos);
+      setCollections(snap.collections);
+      saveKanbanCollections(snap.collections);
+      setLastSyncedAt(snap.syncedAt);
+      setLastSyncError(null);
+      setSyncPhase("synced");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Sync failed";
+      setLastSyncError(msg);
+      setSyncPhase("error");
+      if (!opts?.silent) {
+        toastManager.add({
+          type: "error",
+          title: tk(lang, "Sinkronisasi backlog gagal", "Backlog sync failed"),
+          description: msg,
+        });
+      }
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  };
+
+  const scheduleBacklogSync = () => {
+    if (!activeSyncAnchor) return;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    const anchor = activeSyncAnchor;
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      void runBacklogSync(anchor, { writeIfChanged: true, silent: true });
+    }, 600);
+  };
+
+  const activeSyncAnchorKey = activeSyncAnchor?.projectKey ?? "";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pulls synced backlog when page opens, anchor changes, or tab regains focus
+  useEffect(() => {
+    if (!activeSyncAnchor) {
+      setSyncPhase("off");
+      return;
+    }
+    void runBacklogSync(activeSyncAnchor, { writeIfChanged: true, silent: true });
+    const onFocus = () => {
+      void runBacklogSync(activeSyncAnchor, { writeIfChanged: false, silent: true });
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSyncAnchorKey]);
 
   const projectMap = new Map<
     string,
@@ -209,7 +322,7 @@ export function KanbanPage() {
     if (thread.archivedAt !== null || thread.deletedAt !== null) continue;
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     const pEntry = projectMap.get(`${thread.environmentId}:${thread.projectId}`);
-    const hostLabel = pEntry?.hostLabel ?? envLabelMap.get(thread.environmentId) ?? "本机";
+    const hostLabel = pEntry?.hostLabel ?? envLabelMap.get(thread.environmentId) ?? "Local";
     const isWorking = isThreadWorking(thread);
     const isSettled = thread.settledOverride === "settled";
     const isSnoozed = effectiveSnoozed(thread, { now: nowIso });
@@ -236,24 +349,14 @@ export function KanbanPage() {
       continue;
     }
 
-    const status = thread.runtime?.status ?? thread.latestRun?.status ?? "";
-    const isError =
-      status === "interrupted" || status === "failed" || Boolean(thread.runtime?.lastError);
-    const needsInput =
-      thread.hasPendingApprovals ||
-      thread.hasPendingUserInput ||
-      thread.pendingSubagentRequest != null ||
-      thread.hasActionableProposedPlan;
     const openPrCount = thread.pullRequests.filter((pr) => pr.snapshot?.state === "open").length;
     const isAuto = isAutomatedThread(thread);
     const lastVisitedAt = resolveThreadLastVisitedAt(
       thread.lastVisitedAt,
       threadLastVisitedAtById[key],
     );
-    const isUnseenDone = hasUnseenCompletion({ latestRun: thread.latestRun, lastVisitedAt });
-    const isNeverVisitedDone = !lastVisitedAt && isCompletedRunStatus(thread);
-
-    const needsAttention = needsInput || isError || isUnseenDone || isNeverVisitedDone;
+    const { isError, needsInput, isUnseenDone, isNeverVisitedDone, needsAttention } =
+      classifyThreadAttention(thread, lastVisitedAt);
     const column: "running" | "confirm" | "viewed" | "archived" =
       isSettled || isSnoozed
         ? "archived"
@@ -266,7 +369,7 @@ export function KanbanPage() {
     enrichedThreads.push({
       key,
       thread,
-      projectTitle: pEntry?.project.title ?? "未分类",
+      projectTitle: pEntry?.project.title ?? tk(lang, "Tanpa proyek", "Uncategorized"),
       projectColor: pEntry?.color ?? hashColor(String(thread.projectId)),
       workspaceRoot: pEntry?.project.workspaceRoot ?? null,
       hostLabel,
@@ -316,7 +419,9 @@ export function KanbanPage() {
             };
             const toastId = toastManager.add({
               type: item.isError ? "error" : "info",
-              title: item.isError ? "线程异常中断" : "已完成，待你确认",
+              title: item.isError
+                ? tk(lang, "Thread berhenti karena error", "Thread failed")
+                : tk(lang, "Selesai, menunggu tinjauan", "Completed, ready for review"),
               description: `${item.projectTitle} · ${item.thread.title}`,
               data: {
                 hideCopyButton: true,
@@ -326,7 +431,7 @@ export function KanbanPage() {
                 },
               },
               actionProps: {
-                children: "查看",
+                children: tk(lang, "Lihat", "View"),
                 onClick: () => {
                   toastManager.close(toastId);
                   openCompletedModal();
@@ -339,9 +444,11 @@ export function KanbanPage() {
       }
     }
     prevRunningRef.current = currentRunning;
-  }, [runningSignature, prefs.notifyOnReview, enrichedThreads]);
+  }, [runningSignature, prefs.notifyOnReview, enrichedThreads, lang]);
 
-  const activeCollection = collections.find((c) => c.id === prefs.collectionFilter) ?? null;
+  const visibleCollectionList = filterVisibleCollections(collections);
+  const activeCollection =
+    visibleCollectionList.find((c) => c.id === prefs.collectionFilter) ?? null;
 
   const q = search.trim().toLowerCase();
   const colKeys = activeCollection ? new Set(activeCollection.threadKeys) : null;
@@ -365,7 +472,7 @@ export function KanbanPage() {
     return true;
   });
 
-  const filteredTodos = todos.filter((todo) => {
+  const filteredTodos = filterVisibleTodos(todos).filter((todo) => {
     if (prefs.envFilter !== "ALL" && todo.environmentId !== prefs.envFilter) return false;
     if (
       prefs.projectFilter !== "ALL" &&
@@ -412,7 +519,10 @@ export function KanbanPage() {
   const handleRenameThread = async (item: EnrichedThread, rawTitle: string): Promise<boolean> => {
     const trimmed = rawTitle.trim();
     if (!trimmed) {
-      toastManager.add({ type: "warning", title: "对话名称不能为空" });
+      toastManager.add({
+        type: "warning",
+        title: tk(lang, "Judul thread tidak boleh kosong", "Thread title cannot be empty"),
+      });
       return false;
     }
     if (trimmed === item.thread.title.trim()) {
@@ -425,8 +535,12 @@ export function KanbanPage() {
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: "重命名失败",
-        description: "请检查该机器连接状态后重试",
+        title: tk(lang, "Gagal mengubah nama", "Rename failed"),
+        description: tk(
+          lang,
+          "Periksa koneksi host lalu coba lagi",
+          "Check host connection and try again",
+        ),
       });
       return false;
     }
@@ -497,7 +611,11 @@ export function KanbanPage() {
     );
     toastManager.add({
       type: "success",
-      title: `已批量归档 ${count} 条超 3 天线程`,
+      title: tk(
+        lang,
+        `Mengarsipkan ${count} thread >3 hari`,
+        `Archived ${count} threads older than 3 days`,
+      ),
     });
   };
 
@@ -513,7 +631,11 @@ export function KanbanPage() {
     setSelectedKeys(new Set());
     toastManager.add({
       type: "success",
-      title: `已批量归档 ${targets.length} 条线程`,
+      title: tk(
+        lang,
+        `Mengarsipkan ${targets.length} thread`,
+        `Archived ${targets.length} threads`,
+      ),
     });
   };
 
@@ -585,8 +707,12 @@ export function KanbanPage() {
       revokeKanbanAttachments(attachments);
       toastManager.add({
         type: "error",
-        title: "目标机器暂无可用模型",
-        description: "请检查该机器连接状态或在弹窗中手动选择一个模型",
+        title: tk(lang, "Tidak ada model tersedia di host ini", "No model available on this host"),
+        description: tk(
+          lang,
+          "Periksa koneksi host atau pilih model secara manual",
+          "Check host connection or select a model manually",
+        ),
       });
       return null;
     }
@@ -599,7 +725,7 @@ export function KanbanPage() {
 
     const threadId = newThreadId();
     const createdAt = nowIsoString();
-    const cleanTitle = input.title.trim().slice(0, 80) || "看板新任务";
+    const cleanTitle = input.title.trim().slice(0, 80) || tk(lang, "Tugas Kanban", "Kanban task");
     const prepareWorktree =
       input.useWorktree && input.project?.workspaceRoot
         ? {
@@ -615,6 +741,7 @@ export function KanbanPage() {
       const uploadedAttachments = await uploadKanbanAttachmentsForTurn(
         input.environmentId,
         attachments,
+        lang,
       );
       const result = await startThreadTurn({
         environmentId: input.environmentId,
@@ -650,8 +777,12 @@ export function KanbanPage() {
       if (result._tag === "Failure") {
         toastManager.add({
           type: "error",
-          title: "直接启动失败",
-          description: `无法在「${input.projectTitle}」直接发消息，请确认该机器已连接`,
+          title: tk(lang, "Gagal menjalankan tugas", "Failed to start task"),
+          description: tk(
+            lang,
+            `Tidak bisa mengirim ke "${input.projectTitle}". Pastikan host terhubung.`,
+            `Could not send to "${input.projectTitle}". Verify the host is connected.`,
+          ),
         });
         return null;
       }
@@ -664,8 +795,11 @@ export function KanbanPage() {
     } catch (err) {
       toastManager.add({
         type: "error",
-        title: "附件上传或启动失败",
-        description: err instanceof Error ? err.message : "请稍后重试",
+        title: tk(lang, "Gagal unggah atau kirim", "Upload or dispatch failed"),
+        description:
+          err instanceof Error
+            ? err.message
+            : tk(lang, "Silakan coba lagi", "Please try again"),
       });
       return null;
     }
@@ -675,15 +809,27 @@ export function KanbanPage() {
     const title =
       payload.title ||
       (payload.attachments.length > 0
-        ? `处理附件：${payload.attachments[0]!.name}`
+        ? tk(
+            lang,
+            `Lampiran: ${payload.attachments[0]!.name}`,
+            `Attachment: ${payload.attachments[0]!.name}`,
+          )
         : payload.prompt.slice(0, 48));
     if (!title) return;
     const proj = projectMap.get(payload.projectKey) ?? activeProjects[0];
     if (!proj) {
       revokeKanbanAttachments(payload.attachments);
-      toastManager.add({ type: "error", title: "请先在 T3 中添加至少一个项目" });
+      toastManager.add({
+        type: "error",
+        title: tk(
+          lang,
+          "Tambahkan minimal satu proyek di T3 terlebih dahulu",
+          "Add at least one project in T3 first",
+        ),
+      });
       return;
     }
+    const now = nowIsoString();
     const item: KanbanTodoItem = {
       id: createKanbanId("todo"),
       title,
@@ -694,35 +840,83 @@ export function KanbanPage() {
       hostLabel: proj.hostLabel,
       priority: payload.priority,
       modelSelection: payload.modelSelection,
-      createdAt: nowIsoString(),
+      useWorktree: payload.useWorktree === true,
+      createdAt: now,
+      updatedAt: now,
     };
     if (payload.attachments.length > 0) {
       setQueuedTodoAttachments(item.id, payload.attachments);
     }
     const next = [item, ...todos];
+    todosRef.current = next;
     setTodos(next);
     saveKanbanTodos(next);
+    scheduleBacklogSync();
     setAddingTodo(false);
     updatePrefs({ showTodoColumn: true });
-    toastManager.add({ type: "success", title: `已加入待处理：${title.slice(0, 24)}` });
+    toastManager.add({
+      type: "success",
+      title: tk(
+        lang,
+        `Ditambahkan ke Todo: ${title.slice(0, 24)}`,
+        `Queued in Todo: ${title.slice(0, 24)}`,
+      ),
+    });
+  };
+
+  const handleUpdateTodo = (id: string, patch: KanbanTodoEditPatch) => {
+    const now = nowIsoString();
+    const next = todos.map((t) =>
+      t.id === id
+        ? {
+            ...t,
+            title: patch.title,
+            prompt: patch.prompt,
+            priority: patch.priority,
+            useWorktree: patch.useWorktree,
+            updatedAt: now,
+          }
+        : t,
+    );
+    todosRef.current = next;
+    setTodos(next);
+    saveKanbanTodos(next);
+    scheduleBacklogSync();
   };
 
   const handleLaunchNewTaskNow = async (payload: NewTaskDraftPayload) => {
     const proj = projectMap.get(payload.projectKey) ?? activeProjects[0];
     if (!proj) {
       revokeKanbanAttachments(payload.attachments);
-      toastManager.add({ type: "error", title: "请先在 T3 中添加至少一个项目" });
+      toastManager.add({
+        type: "error",
+        title: tk(
+          lang,
+          "Tambahkan minimal satu proyek di T3 terlebih dahulu",
+          "Add at least one project in T3 first",
+        ),
+      });
       return;
     }
     const cleanTitle =
       payload.title ||
       (payload.attachments.length > 0
-        ? `处理附件：${payload.attachments[0]!.name}`
+        ? tk(
+            lang,
+            `Lampiran: ${payload.attachments[0]!.name}`,
+            `Attachment: ${payload.attachments[0]!.name}`,
+          )
         : payload.prompt.slice(0, 48));
     const prompt =
       payload.prompt && payload.title && payload.prompt !== payload.title
         ? `${payload.title}\n\n${payload.prompt}`
-        : payload.prompt || payload.title || "请查看附上的图片或文件。";
+        : payload.prompt ||
+          payload.title ||
+          tk(
+            lang,
+            "Silakan periksa gambar atau file terlampir.",
+            "Please review the attached image or file.",
+          );
     setAddingTodo(false);
     const createdThreadId = await dispatchDirectKanbanThread({
       environmentId: proj.project.environmentId,
@@ -740,18 +934,18 @@ export function KanbanPage() {
         type: "success",
         title: tk(
           lang,
-          `已直接发出：${cleanTitle.slice(0, 24)}`,
+          `Dijalankan: ${cleanTitle.slice(0, 24)}`,
           `Dispatched: ${cleanTitle.slice(0, 24)}`,
         ),
         description: payload.useWorktree
           ? tk(
               lang,
-              `${proj.project.title} · 正在初始化独立 Worktree 并执行`,
+              `${proj.project.title} · Menyiapkan worktree terpisah`,
               `${proj.project.title} · Preparing isolated worktree`,
             )
           : tk(
               lang,
-              `${proj.project.title} · 已进入「正在处理」列`,
+              `${proj.project.title} · Dipindahkan ke Berjalan`,
               `${proj.project.title} · Moved to Running`,
             ),
       });
@@ -760,9 +954,14 @@ export function KanbanPage() {
 
   const handleDeleteTodo = (id: string) => {
     deleteQueuedTodoAttachments(id);
-    const next = todos.filter((t) => t.id !== id);
+    const now = nowIsoString();
+    const next = activeSyncAnchor
+      ? todos.map((t) => (t.id === id ? { ...t, updatedAt: now, deletedAt: now } : t))
+      : todos.filter((t) => t.id !== id);
+    todosRef.current = next;
     setTodos(next);
     saveKanbanTodos(next);
+    scheduleBacklogSync();
   };
 
   const handleLaunchTodo = async (todo: KanbanTodoItem) => {
@@ -777,15 +976,35 @@ export function KanbanPage() {
       prompt: todo.prompt,
       modelSelection: todo.modelSelection,
       attachments: queuedAtts,
+      useWorktree: todo.useWorktree,
     });
     if (createdThreadId) {
-      const next = todos.filter((t) => t.id !== todo.id);
+      const now = nowIsoString();
+      const next = activeSyncAnchor
+        ? todos.map((t) => (t.id === todo.id ? { ...t, updatedAt: now, deletedAt: now } : t))
+        : todos.filter((t) => t.id !== todo.id);
+      todosRef.current = next;
       setTodos(next);
       saveKanbanTodos(next);
+      scheduleBacklogSync();
       toastManager.add({
         type: "success",
-        title: `已直接发出：${todo.title.slice(0, 24)}`,
-        description: `${todo.projectTitle} · 已进入「正在处理」列`,
+        title: tk(
+          lang,
+          `Dijalankan: ${todo.title.slice(0, 24)}`,
+          `Dispatched: ${todo.title.slice(0, 24)}`,
+        ),
+        description: todo.useWorktree
+          ? tk(
+              lang,
+              `${todo.projectTitle} · Menyiapkan worktree terpisah`,
+              `${todo.projectTitle} · Preparing isolated worktree`,
+            )
+          : tk(
+              lang,
+              `${todo.projectTitle} · Dipindahkan ke Berjalan`,
+              `${todo.projectTitle} · Moved to Running`,
+            ),
       });
     } else if (queuedAtts.length > 0) {
       setQueuedTodoAttachments(todo.id, queuedAtts);
@@ -798,15 +1017,17 @@ export function KanbanPage() {
     const nextCol: KanbanCollection = {
       id: createKanbanId("col"),
       name,
-      color: COLLECTION_COLORS[collections.length % COLLECTION_COLORS.length]!,
+      color: COLLECTION_COLORS[visibleCollectionList.length % COLLECTION_COLORS.length]!,
       status: "in_progress",
       threadKeys: [],
       notes: "",
       updatedAt: nowIsoString(),
     };
     const next = [...collections, nextCol];
+    collectionsRef.current = next;
     setCollections(next);
     saveKanbanCollections(next);
+    scheduleBacklogSync();
     setColName("");
     setAddingCollection(false);
   };
@@ -823,8 +1044,10 @@ export function KanbanPage() {
         updatedAt: nowIsoString(),
       };
     });
+    collectionsRef.current = next;
     setCollections(next);
     saveKanbanCollections(next);
+    scheduleBacklogSync();
   };
 
   const handleCycleCollectionStatus = (colId: string) => {
@@ -838,16 +1061,59 @@ export function KanbanPage() {
         updatedAt: nowIsoString(),
       };
     });
+    collectionsRef.current = next;
     setCollections(next);
     saveKanbanCollections(next);
+    scheduleBacklogSync();
   };
 
   const handleDeleteCollection = (colId: string) => {
-    const next = collections.filter((c) => c.id !== colId);
+    const now = nowIsoString();
+    const next = activeSyncAnchor
+      ? collections.map((c) => (c.id === colId ? { ...c, updatedAt: now, deletedAt: now } : c))
+      : collections.filter((c) => c.id !== colId);
+    collectionsRef.current = next;
     setCollections(next);
     saveKanbanCollections(next);
+    scheduleBacklogSync();
     if (prefs.collectionFilter === colId) {
       updatePrefs({ collectionFilter: "ALL" });
+    }
+  };
+
+  const handleImportBacklog = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = parseBacklogFile(text);
+      if (!parsed) {
+        toastManager.add({
+          type: "error",
+          title: tk(lang, "File JSON backlog tidak valid", "Invalid backlog JSON file"),
+        });
+        return;
+      }
+      const mergedTodos = mergeSyncedRecords(todosRef.current, parsed.todos);
+      const mergedCols = mergeSyncedRecords(collectionsRef.current, parsed.collections);
+      todosRef.current = mergedTodos;
+      collectionsRef.current = mergedCols;
+      setTodos(mergedTodos);
+      saveKanbanTodos(mergedTodos);
+      setCollections(mergedCols);
+      saveKanbanCollections(mergedCols);
+      scheduleBacklogSync();
+      toastManager.add({
+        type: "success",
+        title: tk(
+          lang,
+          `Mengimpor ${filterVisibleTodos(parsed.todos).length} todo & ${filterVisibleCollections(parsed.collections).length} grup`,
+          `Imported ${filterVisibleTodos(parsed.todos).length} todos & ${filterVisibleCollections(parsed.collections).length} tags`,
+        ),
+      });
+    } catch {
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Gagal membaca file impor", "Failed to read import file"),
+      });
     }
   };
 
@@ -877,7 +1143,14 @@ export function KanbanPage() {
         void handleLaunchTodo(todo);
       } else if (targetCol === "viewed" && col4Mode === "archived") {
         handleDeleteTodo(todo.id);
-        toastManager.add({ type: "success", title: `已勾掉待办：${todo.title.slice(0, 24)}` });
+        toastManager.add({
+          type: "success",
+          title: tk(
+            lang,
+            `Selesai: ${todo.title.slice(0, 24)}`,
+            `Checked off: ${todo.title.slice(0, 24)}`,
+          ),
+        });
       }
       return;
     }
@@ -992,7 +1265,7 @@ export function KanbanPage() {
       type: "success",
       title: tk(
         lang,
-        `已将 ${clearableConfirmItems.length} 条完成项标为已看`,
+        `Menandai ${clearableConfirmItems.length} thread selesai sebagai dibaca`,
         `Marked ${clearableConfirmItems.length} completed threads as viewed`,
       ),
     });
@@ -1001,10 +1274,11 @@ export function KanbanPage() {
   const renderThreadCard = (item: EnrichedThread) => (
     <KanbanThreadCard
       key={item.key}
+      lang={lang}
       item={item}
       isSelected={previewKey === item.key}
       isEditing={editingThreadKey === item.key}
-      collections={collections}
+      collections={visibleCollectionList}
       tagMenuOpen={tagMenuThreadKey === item.key}
       onDragStart={onDragStartThread}
       onSelectPreview={selectThreadPreview}
@@ -1024,6 +1298,7 @@ export function KanbanPage() {
   return (
     <SidebarInset className="flex h-dvh min-w-0 flex-col overflow-hidden">
       <KanbanHeaderBar
+        lang={lang}
         prefs={prefs}
         updatePrefs={updatePrefs}
         search={search}
@@ -1032,7 +1307,7 @@ export function KanbanPage() {
         environments={environments}
         envCounts={envCounts}
         activeProjects={activeProjects}
-        collections={collections}
+        collections={visibleCollectionList}
         addingCollection={addingCollection}
         setAddingCollection={setAddingCollection}
         colName={colName}
@@ -1042,6 +1317,14 @@ export function KanbanPage() {
         onDeleteCollection={handleDeleteCollection}
         onOpenNewTask={() => setAddingTodo(true)}
         todoCollapsedCount={todoCounts.all}
+        syncAnchors={syncAnchors}
+        syncPhase={syncPhase}
+        lastSyncedAt={lastSyncedAt}
+        lastSyncError={lastSyncError}
+        onSelectSyncAnchor={(projectKey) => updatePrefs({ backlogSyncProjectKey: projectKey })}
+        onSyncNow={() => void runBacklogSync(activeSyncAnchor, { writeIfChanged: true })}
+        onExportBacklog={() => downloadBacklogJson(todosRef.current, collectionsRef.current)}
+        onImportBacklog={(file) => void handleImportBacklog(file)}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden bg-background">
@@ -1056,9 +1339,10 @@ export function KanbanPage() {
                   : "grid-cols-[repeat(3,minmax(18rem,1fr))]",
             )}
           >
-            {/* Column 1: 待处理排队 */}
+            {/* Column 1: Todo queue */}
             {!prefs.focusMode && prefs.showTodoColumn ? (
               <KanbanTodoColumn
+                lang={lang}
                 dragActive={dragOverCol === "todo"}
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -1075,11 +1359,12 @@ export function KanbanPage() {
                 onCollapse={() => updatePrefs({ showTodoColumn: false })}
                 onDragStartTodo={onDragStartTodo}
                 onDeleteTodo={handleDeleteTodo}
+                onUpdateTodo={handleUpdateTodo}
                 onLaunchTodo={(todo) => void handleLaunchTodo(todo)}
               />
             ) : null}
 
-            {/* Column 2: 正在处理 */}
+            {/* Column 2: Running */}
             <section
               onDragOver={(e) => {
                 e.preventDefault();
@@ -1095,7 +1380,7 @@ export function KanbanPage() {
               <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
                 <span className="flex items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
                   <span className="size-2 animate-pulse rounded-full bg-info" />
-                  {tk(lang, "正在处理", "Running")}
+                  {tk(lang, "Berjalan", "Running")}
                   <span className="rounded-md bg-info/12 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-info">
                     {runningItems.length}
                   </span>
@@ -1105,13 +1390,13 @@ export function KanbanPage() {
                 {runningItems.map(renderThreadCard)}
                 {runningItems.length === 0 ? (
                   <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
-                    {tk(lang, "暂无进行中任务", "No running threads")}
+                    {tk(lang, "Tidak ada thread berjalan", "No running threads")}
                   </div>
                 ) : null}
               </div>
             </section>
 
-            {/* Column 3: 待我确认（绿色勾新完成 / 未查看 / 待确认 / 异常中断） */}
+            {/* Column 3: Needs Review */}
             <section
               onDragOver={(e) => {
                 e.preventDefault();
@@ -1129,7 +1414,7 @@ export function KanbanPage() {
               <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
                 <span className="flex items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
                   <CircleCheckIcon className="size-3.5 text-success" />
-                  {tk(lang, "待我确认", "Needs Review")}
+                  {tk(lang, "Perlu Ditinjau", "Needs Review")}
                   <span className="rounded-md bg-success/12 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-success">
                     {confirmItems.length}
                   </span>
@@ -1140,13 +1425,13 @@ export function KanbanPage() {
                     onClick={handleMarkAllConfirmViewed}
                     aria-label={tk(
                       lang,
-                      "将所有已完成（非报错/待确认）的线程一键标为已看",
+                      "Tandai semua thread selesai (kecuali error & input) sebagai dibaca",
                       "Mark all completed threads (excluding errors & prompts) as viewed",
                     )}
                     className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
                   >
                     <CheckCheckIcon className="size-3" />
-                    <span>{tk(lang, "全标已看", "Mark all read")}</span>
+                    <span>{tk(lang, "Tandai dibaca", "Mark all read")}</span>
                   </button>
                 ) : null}
               </div>
@@ -1154,13 +1439,13 @@ export function KanbanPage() {
                 {confirmItems.map(renderThreadCard)}
                 {confirmItems.length === 0 ? (
                   <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
-                    {tk(lang, "全部已确认", "All caught up")}
+                    {tk(lang, "Semua sudah ditinjau", "All caught up")}
                   </div>
                 ) : null}
               </div>
             </section>
 
-            {/* Column 4: 已看过 · 推进中（可轻量切换查看近 7 天已归档） */}
+            {/* Column 4: Viewed / Archived (last 7 days) */}
             {!prefs.focusMode ? (
               <section
                 onDragOver={(e) => {
@@ -1188,7 +1473,7 @@ export function KanbanPage() {
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span>{tk(lang, "已看过", "Viewed")}</span>
+                      <span>{tk(lang, "Dilihat", "Viewed")}</span>
                       <span className="tabular-nums opacity-70">{viewedItems.length}</span>
                     </button>
                     <button
@@ -1201,7 +1486,7 @@ export function KanbanPage() {
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      <span>{tk(lang, "已归档", "Archived")}</span>
+                      <span>{tk(lang, "Arsip", "Archived")}</span>
                       <span className="tabular-nums opacity-70">{archivedItems.length}</span>
                     </button>
                   </div>
@@ -1213,7 +1498,7 @@ export function KanbanPage() {
                     >
                       {tk(
                         lang,
-                        `清理 >3天 (${stale3dCandidates.length})`,
+                        `Arsip >3h (${stale3dCandidates.length})`,
                         `Archive >3d (${stale3dCandidates.length})`,
                       )}
                     </button>
@@ -1225,8 +1510,8 @@ export function KanbanPage() {
                     <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
                       <span>
                         {col4Mode === "viewed"
-                          ? tk(lang, "暂无留存对话", "No viewed threads")
-                          : tk(lang, "近 7 天暂无归档", "No archived threads in 7d")}
+                          ? tk(lang, "Belum ada thread dilihat", "No viewed threads")
+                          : tk(lang, "Tidak ada arsip 7 hari terakhir", "No archived threads in 7d")}
                       </span>
                     </div>
                   ) : null}
@@ -1236,6 +1521,7 @@ export function KanbanPage() {
           </div>
         ) : prefs.view === "projects" ? (
           <KanbanProjectsView
+            lang={lang}
             projectSummaries={projectSummaries}
             previewKey={previewKey}
             editingThreadKey={editingThreadKey}
@@ -1248,6 +1534,7 @@ export function KanbanPage() {
           />
         ) : (
           <KanbanListView
+            lang={lang}
             items={[...runningItems, ...confirmItems, ...viewedItems].sort(comparePinnedThenRecent)}
             stale3dCandidates={stale3dCandidates}
             selectedKeys={selectedKeys}
@@ -1274,6 +1561,7 @@ export function KanbanPage() {
 
         {addingTodo ? (
           <KanbanNewTaskModal
+            lang={lang}
             projectOptions={activeProjects.map((p) => ({
               key: p.key,
               environmentId: p.project.environmentId,
@@ -1290,6 +1578,7 @@ export function KanbanPage() {
         ) : previewItem ? (
           <KanbanPreviewDrawer
             key={previewItem.key}
+            lang={lang}
             item={{
               key: previewItem.key,
               thread: previewItem.thread,
@@ -1304,7 +1593,7 @@ export function KanbanPage() {
               needsInput: previewItem.needsInput,
               isError: previewItem.isError,
               openPrCount: previewItem.openPrCount,
-              ageLabel: formatAge(previewItem.ageHours),
+              ageLabel: formatAge(previewItem.ageHours, lang),
               column: previewItem.column,
             }}
             remainingConfirmCount={confirmItems.length}

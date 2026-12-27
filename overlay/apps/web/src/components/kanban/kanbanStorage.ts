@@ -1,10 +1,12 @@
-import type { EnvironmentId, ModelSelection, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 
 export type KanbanViewMode = "board" | "projects" | "list";
 export type KanbanScopeFilter = "all" | "human" | "auto";
 export type KanbanPriority = "high" | "normal" | "low";
 export type CollectionStatus = "planned" | "in_progress" | "review" | "done";
 export type TodoColumnFilter = "all" | "high";
+export type KanbanLangPref = "auto" | "en" | "id";
 
 export interface KanbanTodoItem {
   readonly id: string;
@@ -16,7 +18,10 @@ export interface KanbanTodoItem {
   readonly hostLabel: string;
   readonly priority: KanbanPriority;
   readonly modelSelection?: ModelSelection | null;
+  readonly useWorktree?: boolean | undefined;
   readonly createdAt: string;
+  readonly updatedAt?: string | undefined;
+  readonly deletedAt?: string | undefined;
 }
 
 export interface KanbanCollection {
@@ -27,6 +32,7 @@ export interface KanbanCollection {
   readonly threadKeys: readonly string[];
   readonly notes: string;
   readonly updatedAt: string;
+  readonly deletedAt?: string | undefined;
 }
 
 export interface KanbanPrefs {
@@ -40,6 +46,8 @@ export interface KanbanPrefs {
   readonly showTodoColumn: boolean;
   readonly todoCategory: TodoColumnFilter;
   readonly focusMode?: boolean;
+  readonly lang?: KanbanLangPref;
+  readonly backlogSyncProjectKey?: string;
 }
 
 const TODOS_KEY = "t3code:kanban:todos:v1";
@@ -57,6 +65,8 @@ export const DEFAULT_PREFS: KanbanPrefs = {
   showTodoColumn: true,
   todoCategory: "all",
   focusMode: false,
+  lang: "auto",
+  backlogSyncProjectKey: "",
 };
 
 export const COLLECTION_COLORS = [
@@ -112,7 +122,9 @@ export function loadKanbanPrefs(): KanbanPrefs {
     if (!raw) return DEFAULT_PREFS;
     const parsed = JSON.parse(raw) as Partial<KanbanPrefs>;
     const todoCategory: TodoColumnFilter = parsed.todoCategory === "high" ? "high" : "all";
-    return { ...DEFAULT_PREFS, ...parsed, todoCategory };
+    const lang: KanbanLangPref =
+      parsed.lang === "id" || parsed.lang === "en" ? parsed.lang : "auto";
+    return { ...DEFAULT_PREFS, ...parsed, todoCategory, lang };
   } catch {
     return DEFAULT_PREFS;
   }
@@ -194,4 +206,22 @@ export function subscribeKanbanPreviewRequest(
   };
   window.addEventListener(KANBAN_OPEN_PREVIEW_EVENT, onEvent);
   return () => window.removeEventListener(KANBAN_OPEN_PREVIEW_EVENT, onEvent);
+}
+
+const KANBAN_LANG_EVENT = "t3:kanban-lang-change";
+
+export function notifyKanbanPrefsChanged(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(KANBAN_LANG_EVENT));
+  }
+}
+
+export function subscribeKanbanPrefsChanged(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(KANBAN_LANG_EVENT, listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    window.removeEventListener(KANBAN_LANG_EVENT, listener);
+    window.removeEventListener("storage", listener);
+  };
 }

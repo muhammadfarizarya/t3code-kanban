@@ -1,6 +1,5 @@
-/* oxlint-disable t3code/no-untranslated-copy -- personal Chinese kanban fork */
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RefObject } from "react";
 import {
   BellIcon,
@@ -20,14 +19,17 @@ import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { tk, useKanbanLang } from "./kanbanI18n";
+import { type KanbanLang, tk } from "./kanbanI18n";
 import type {
   KanbanCollection,
+  KanbanLangPref,
   KanbanPrefs,
   KanbanScopeFilter,
   KanbanViewMode,
 } from "./kanbanStorage";
 import { collectionStatusLabel, shortenHost } from "./kanbanTypes";
+import type { BacklogSyncAnchor, BacklogSyncPhase } from "./kanbanBacklogSync";
+import { KanbanSyncButton } from "./KanbanSyncButton";
 import { KanbanUpdateBadge } from "./KanbanUpdateBadge";
 
 export interface KanbanHeaderEnvironment {
@@ -43,6 +45,7 @@ export interface KanbanHeaderProjectOption {
 }
 
 export interface KanbanHeaderBarProps {
+  readonly lang: KanbanLang;
   readonly prefs: KanbanPrefs;
   readonly updatePrefs: (patch: Partial<KanbanPrefs>) => void;
   readonly search: string;
@@ -61,9 +64,18 @@ export interface KanbanHeaderBarProps {
   readonly onDeleteCollection: (id: string) => void;
   readonly onOpenNewTask: () => void;
   readonly todoCollapsedCount: number;
+  readonly syncAnchors: readonly BacklogSyncAnchor[];
+  readonly syncPhase: BacklogSyncPhase;
+  readonly lastSyncedAt: string | null;
+  readonly lastSyncError: string | null;
+  readonly onSelectSyncAnchor: (projectKey: string) => void;
+  readonly onSyncNow: () => void;
+  readonly onExportBacklog: () => void;
+  readonly onImportBacklog: (file: File) => void;
 }
 
 export function KanbanHeaderBar({
+  lang,
   prefs,
   updatePrefs,
   search,
@@ -82,9 +94,21 @@ export function KanbanHeaderBar({
   onDeleteCollection,
   onOpenNewTask,
   todoCollapsedCount,
+  syncAnchors,
+  syncPhase,
+  lastSyncedAt,
+  lastSyncError,
+  onSelectSyncAnchor,
+  onSyncNow,
+  onExportBacklog,
+  onImportBacklog,
 }: KanbanHeaderBarProps) {
-  const lang = useKanbanLang();
   const focusMode = prefs.focusMode === true;
+
+  const cycleLang = () => {
+    const next: KanbanLangPref = lang === "en" ? "id" : "en";
+    updatePrefs({ lang: next });
+  };
 
   return (
     <>
@@ -96,15 +120,15 @@ export function KanbanHeaderBar({
           <div className="flex min-w-0 items-center gap-2">
             <KanbanSquareIcon className="size-4 shrink-0 text-primary" />
             <span className="truncate text-sm font-semibold tracking-tight text-foreground">
-              {tk(lang, "活动项目看板", "Project Kanban")}
+              {tk(lang, "Papan Kanban", "Project Kanban")}
             </span>
           </div>
           <div className="inline-flex items-center rounded-lg bg-muted/60 p-0.5">
             {(
               [
-                ["board", tk(lang, "看板", "Board"), KanbanSquareIcon],
-                ["projects", tk(lang, "项目", "Projects"), FolderKanbanIcon],
-                ["list", tk(lang, "列表", "List"), ListIcon],
+                ["board", tk(lang, "Papan", "Board"), KanbanSquareIcon],
+                ["projects", tk(lang, "Proyek", "Projects"), FolderKanbanIcon],
+                ["list", tk(lang, "Daftar", "List"), ListIcon],
               ] as const
             ).map(([mode, label, Icon]) => (
               <button
@@ -126,7 +150,20 @@ export function KanbanHeaderBar({
         </div>
 
         <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
-          <KanbanUpdateBadge />
+          <KanbanUpdateBadge langOverride={lang} />
+
+          <KanbanSyncButton
+            lang={lang}
+            anchors={syncAnchors}
+            selectedProjectKey={prefs.backlogSyncProjectKey ?? ""}
+            phase={syncPhase}
+            lastSyncedAt={lastSyncedAt}
+            lastError={lastSyncError}
+            onSelectAnchor={onSelectSyncAnchor}
+            onSyncNow={onSyncNow}
+            onExportJson={onExportBacklog}
+            onImportJson={onImportBacklog}
+          />
 
           <div className="relative flex items-center">
             <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
@@ -137,21 +174,30 @@ export function KanbanHeaderBar({
               onChange={(e) => setSearch(e.currentTarget.value)}
               aria-label={tk(
                 lang,
-                "搜索线程、项目或待办 (/)",
+                "Cari thread, proyek, atau todo (/)",
                 "Search threads, projects, or todos (/)",
               )}
-              placeholder={tk(lang, "搜索线程、项目或待办…", "Search threads, projects…")}
+              placeholder={tk(lang, "Cari thread, proyek…", "Search threads, projects…")}
               className="h-7.5 w-40 rounded-lg border border-transparent bg-muted/50 pl-8 pr-2.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-border focus:bg-card sm:w-52"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={cycleLang}
+            aria-label={tk(lang, "Ganti bahasa ke English", "Switch language to Bahasa Indonesia")}
+            className="inline-flex h-7 items-center rounded-md border border-border/70 bg-muted/40 px-1.5 font-mono text-2xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            {lang.toUpperCase()}
+          </button>
 
           <Button
             size="icon-xs"
             variant="ghost"
             aria-label={
               prefs.notifyOnReview
-                ? tk(lang, "完成提醒已开启", "Completion chime enabled")
-                : tk(lang, "完成提醒已关闭", "Completion chime muted")
+                ? tk(lang, "Suara notifikasi aktif", "Completion chime enabled")
+                : tk(lang, "Suara notifikasi mati", "Completion chime muted")
             }
             onClick={() => updatePrefs({ notifyOnReview: !prefs.notifyOnReview })}
           >
@@ -164,11 +210,11 @@ export function KanbanHeaderBar({
 
           <Button
             size="xs"
-            aria-label={tk(lang, "新建任务 (N)", "New task (N)")}
+            aria-label={tk(lang, "Tugas baru (N)", "New task (N)")}
             onClick={onOpenNewTask}
           >
             <PlusIcon className="size-3.5" />
-            {tk(lang, "新建任务", "New task")}
+            {tk(lang, "Tugas baru", "New task")}
           </Button>
         </div>
       </WorkspacePageHeader>
@@ -178,9 +224,9 @@ export function KanbanHeaderBar({
           <div className="inline-flex rounded-lg bg-muted/55 p-0.5 text-2xs">
             {(
               [
-                ["human", tk(lang, "人工推进", "Manual")],
-                ["all", tk(lang, "全部", "All")],
-                ["auto", tk(lang, "定时/自动", "Auto")],
+                ["human", tk(lang, "Manual", "Manual")],
+                ["all", tk(lang, "Semua", "All")],
+                ["auto", tk(lang, "Otomatis", "Auto")],
               ] as const
             ).map(([scope, label]) => (
               <button
@@ -212,7 +258,7 @@ export function KanbanHeaderBar({
                   : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
               )}
             >
-              {tk(lang, "全部机器", "All hosts")}
+              {tk(lang, "Semua host", "All hosts")}
             </button>
             {environments.map((env) => {
               const cnt = envCounts.get(env.environmentId) ?? 0;
@@ -253,7 +299,7 @@ export function KanbanHeaderBar({
             onChange={(e) => updatePrefs({ projectFilter: e.currentTarget.value })}
             className="h-6.5 rounded-md border border-border/70 bg-muted/35 px-2 text-2xs text-foreground outline-none transition-colors hover:bg-muted/60"
           >
-            <option value="ALL">{tk(lang, "全部项目", "All projects")}</option>
+            <option value="ALL">{tk(lang, "Semua proyek", "All projects")}</option>
             {activeProjects
               .filter(
                 (p) => prefs.envFilter === "ALL" || p.project.environmentId === prefs.envFilter,
@@ -290,15 +336,15 @@ export function KanbanHeaderBar({
                 </button>
                 <button
                   type="button"
-                  aria-label="切换专题验收状态"
+                  aria-label={tk(lang, "Ganti status grup", "Cycle collection status")}
                   onClick={() => onCycleCollectionStatus(c.id)}
                   className="rounded bg-background/70 px-1 text-2xs hover:text-foreground"
                 >
-                  {collectionStatusLabel(c.status)}
+                  {collectionStatusLabel(c.status, lang)}
                 </button>
                 <button
                   type="button"
-                  aria-label="删除专题"
+                  aria-label={tk(lang, "Hapus grup", "Delete collection")}
                   onClick={() => onDeleteCollection(c.id)}
                   className="opacity-55 hover:opacity-100"
                 >
@@ -319,11 +365,11 @@ export function KanbanHeaderBar({
                   if (e.key === "Enter") onCreateCollection();
                   if (e.key === "Escape") setAddingCollection(false);
                 }}
-                placeholder="专题名，如 业财库"
-                className="h-6.5 w-28 rounded-md border border-ring bg-card px-2 text-2xs outline-none"
+                placeholder={tk(lang, "Nama grup, mis. Backlog", "Tag name, e.g. Sprint 1")}
+                className="h-6.5 w-32 rounded-md border border-ring bg-card px-2 text-2xs outline-none"
               />
               <Button size="xs" onClick={onCreateCollection}>
-                {"存"}
+                {tk(lang, "Simpan", "Save")}
               </Button>
             </div>
           ) : (
@@ -333,7 +379,7 @@ export function KanbanHeaderBar({
               className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
             >
               <TagIcon className="size-2.5" />
-              {"专题"}
+              {tk(lang, "Grup", "Tag")}
             </button>
           )}
 
@@ -348,8 +394,8 @@ export function KanbanHeaderBar({
             )}
           >
             {prefs.hideStale48h
-              ? tk(lang, "仅看 48h 活跃", "Active 48h")
-              : tk(lang, "含沉睡", "All ages")}
+              ? tk(lang, "Aktif 48j", "Active 48h")
+              : tk(lang, "Semua umur", "All ages")}
           </button>
 
           {prefs.view === "board" ? (
@@ -358,7 +404,7 @@ export function KanbanHeaderBar({
               onClick={() => updatePrefs({ focusMode: !focusMode })}
               aria-label={tk(
                 lang,
-                "焦点模式：仅显示正在处理与待我确认两列",
+                "Mode fokus: hanya tampilkan kolom Berjalan dan Perlu Ditinjau",
                 "Focus mode: show only Running and Needs Review columns",
               )}
               className={cn(
@@ -369,7 +415,7 @@ export function KanbanHeaderBar({
               )}
             >
               <FocusIcon className="size-3" />
-              {tk(lang, "焦点", "Focus")}
+              {tk(lang, "Fokus", "Focus")}
             </button>
           ) : null}
 
@@ -381,8 +427,8 @@ export function KanbanHeaderBar({
             >
               <PanelLeftOpenIcon className="size-3" />
               {todoCollapsedCount > 0
-                ? tk(lang, `展开待处理 (${todoCollapsedCount})`, `Todo (${todoCollapsedCount})`)
-                : tk(lang, "展开待处理", "Show Todo")}
+                ? tk(lang, `Todo (${todoCollapsedCount})`, `Todo (${todoCollapsedCount})`)
+                : tk(lang, "Tampilkan Todo", "Show Todo")}
             </button>
           ) : null}
         </div>

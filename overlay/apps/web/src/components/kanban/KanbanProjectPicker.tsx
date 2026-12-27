@@ -2,8 +2,9 @@ import { CheckIcon, ChevronDownIcon, FolderIcon, SearchIcon } from "lucide-react
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { type KanbanLang, tk } from "./kanbanI18n";
-import { KANBAN_FLOATING_SURFACE_CLASS, KANBAN_FOCUS_RING_CLASS } from "./kanbanUiClasses";
+import { KANBAN_FOCUS_RING_CLASS } from "./kanbanUiClasses";
 
 export interface KanbanProjectPickerOption {
   readonly key: string;
@@ -19,7 +20,9 @@ export interface KanbanProjectPickerProps {
   readonly value: string;
   readonly onChange: (projectKey: string) => void;
   readonly disabled?: boolean;
+  readonly compact?: boolean;
   readonly placement?: "top" | "bottom";
+  readonly ariaLabel?: string;
   readonly className?: string;
 }
 
@@ -29,13 +32,14 @@ export function KanbanProjectPicker({
   value,
   onChange,
   disabled = false,
+  compact = false,
   placement = "top",
+  ariaLabel,
   className,
 }: KanbanProjectPickerProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [highlightIdx, setHighlightIdx] = useState(0);
-  const rootRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   const selected = options.find((opt) => opt.key === value) ?? options[0] ?? null;
@@ -54,17 +58,11 @@ export function KanbanProjectPicker({
 
   const safeIdx = filtered.length > 0 ? Math.min(highlightIdx, filtered.length - 1) : 0;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses search input when opened and closes on outside click
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses search input when popover opens
   useEffect(() => {
     if (!open) return;
-    window.requestAnimationFrame(() => searchRef.current?.focus());
-    const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onPointerDown);
-    return () => window.removeEventListener("mousedown", onPointerDown);
+    const raf = window.requestAnimationFrame(() => searchRef.current?.focus());
+    return () => window.cancelAnimationFrame(raf);
   }, [open]);
 
   const selectOption = (opt: KanbanProjectPickerOption) => {
@@ -75,24 +73,34 @@ export function KanbanProjectPicker({
   };
 
   return (
-    <div ref={rootRef} className={cn("relative min-w-0", className)}>
-      <button
-        type="button"
-        disabled={disabled}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={tk(lang, "Pilih proyek", "Select project")}
-        onClick={() => {
-          if (disabled) return;
-          setOpen((v) => !v);
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (disabled) return;
+        setOpen(next);
+        if (next) {
           setQuery("");
           setHighlightIdx(0);
-        }}
-        className={cn(
-          "inline-flex h-7.5 w-full min-w-0 items-center justify-between gap-1.5 rounded-[var(--control-radius)] border border-input bg-background px-2.5 text-xs text-foreground not-dark:bg-clip-padding shadow-xs/5 transition-[background-color,border-color] hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-input/32 dark:hover:bg-input/56",
-          KANBAN_FOCUS_RING_CLASS,
-          open && "border-ring bg-accent/50",
-        )}
+        }
+      }}
+    >
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            disabled={disabled}
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            aria-label={ariaLabel ?? tk(lang, "Pilih proyek", "Select project")}
+            className={cn(
+              "inline-flex w-full min-w-0 items-center justify-between gap-1.5 rounded-[var(--control-radius)] border border-input bg-background text-foreground not-dark:bg-clip-padding shadow-xs/5 transition-[background-color,border-color] hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-input/32 dark:hover:bg-input/56",
+              KANBAN_FOCUS_RING_CLASS,
+              compact ? "h-6.5 px-2 text-2xs" : "h-7.5 px-2.5 text-xs",
+              open && "border-ring bg-accent/50",
+              className,
+            )}
+          />
+        }
       >
         <span className="flex min-w-0 items-center gap-1.5 truncate">
           <FolderIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
@@ -112,12 +120,17 @@ export function KanbanProjectPicker({
             open && "rotate-180",
           )}
         />
-      </button>
+      </PopoverTrigger>
 
-      {open ? (
+      <PopoverPopup
+        side={placement}
+        align="start"
+        width="sm"
+        padding="none"
+        data-project-picker-content=""
+      >
         <div
           role="listbox"
-          data-project-picker-content=""
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
@@ -138,11 +151,7 @@ export function KanbanProjectPicker({
               if (target) selectOption(target);
             }
           }}
-          className={cn(
-            KANBAN_FLOATING_SURFACE_CLASS,
-            "absolute left-0 z-[80] flex w-72 max-w-[calc(100vw-2rem)] flex-col overflow-hidden",
-            placement === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
-          )}
+          className="flex flex-col overflow-hidden"
         >
           <div className="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5">
             <SearchIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
@@ -192,9 +201,11 @@ export function KanbanProjectPicker({
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate font-medium">{opt.projectTitle}</span>
-                      <span className="shrink-0 text-[10px] text-placeholder">
-                        {opt.shortHost}
-                      </span>
+                      {opt.shortHost ? (
+                        <span className="shrink-0 text-[10px] text-placeholder">
+                          {opt.shortHost}
+                        </span>
+                      ) : null}
                     </span>
                     {opt.workspaceRoot ? (
                       <span className="block truncate font-mono text-[10px] text-muted-foreground">
@@ -215,7 +226,7 @@ export function KanbanProjectPicker({
             ) : null}
           </div>
         </div>
-      ) : null}
-    </div>
+      </PopoverPopup>
+    </Popover>
   );
 }

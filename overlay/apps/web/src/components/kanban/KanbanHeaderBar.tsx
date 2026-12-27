@@ -36,11 +36,11 @@ import type {
 import { collectionStatusLabel, shortenHost } from "./kanbanTypes";
 import {
   KANBAN_FOCUS_RING_CLASS,
-  KANBAN_SELECT_CLASS,
   KANBAN_TOGGLE_MD_CLASS,
   KANBAN_TOGGLE_SM_CLASS,
 } from "./kanbanUiClasses";
 import type { BacklogSyncAnchor, BacklogSyncPhase } from "./kanbanBacklogSync";
+import { KanbanProjectPicker, type KanbanProjectPickerOption } from "./KanbanProjectPicker";
 import { KanbanSyncButton } from "./KanbanSyncButton";
 import { KanbanUpdateBadge } from "./KanbanUpdateBadge";
 import { KanbanUsageButton } from "./KanbanUsageButton";
@@ -334,23 +334,36 @@ export function KanbanHeaderBar({
             })}
           </div>
 
-          <select
-            aria-label={tk(lang, "Filter proyek", "Filter by project")}
+          <KanbanProjectPicker
+            lang={lang}
+            compact
+            placement="bottom"
+            ariaLabel={tk(lang, "Filter proyek", "Filter by project")}
+            className="w-auto max-w-52"
             value={prefs.projectFilter}
-            onChange={(e) => updatePrefs({ projectFilter: e.currentTarget.value })}
-            className={cn("h-6.5 px-2 text-2xs", KANBAN_SELECT_CLASS)}
-          >
-            <option value="ALL">{tk(lang, "Semua proyek", "All projects")}</option>
-            {activeProjects
-              .filter(
-                (p) => prefs.envFilter === "ALL" || p.project.environmentId === prefs.envFilter,
-              )
-              .map((p) => (
-                <option key={p.key} value={p.key}>
-                  {`${p.project.title} (${shortenHost(p.hostLabel)})`}
-                </option>
-              ))}
-          </select>
+            onChange={(nextKey) => updatePrefs({ projectFilter: nextKey })}
+            options={[
+              {
+                key: "ALL",
+                projectTitle: tk(lang, "Semua proyek", "All projects"),
+                shortHost: "",
+                label: tk(lang, "Semua proyek", "All projects"),
+              },
+              ...activeProjects
+                .filter(
+                  (p) => prefs.envFilter === "ALL" || p.project.environmentId === prefs.envFilter,
+                )
+                .map(
+                  (p): KanbanProjectPickerOption => ({
+                    key: p.key,
+                    projectTitle: p.project.title,
+                    shortHost: shortenHost(p.hostLabel),
+                    workspaceRoot: p.project.workspaceRoot,
+                    label: `${p.project.title} (${shortenHost(p.hostLabel)})`,
+                  }),
+                ),
+            ]}
+          />
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

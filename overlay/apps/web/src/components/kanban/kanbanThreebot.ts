@@ -350,37 +350,39 @@ export function columnColorClasses(color: PipelineColumnColor): {
   switch (color) {
     case "info":
       return {
-        badge: "bg-info/12 text-info border-info/40",
+        badge: "bg-info/8 text-info-foreground border-info/30 dark:bg-info/16",
         activeBorder: "border-info ring-1 ring-info",
         dot: "bg-info",
       };
     case "primary":
       return {
-        badge: "bg-primary/12 text-primary border-primary/40",
-        activeBorder: "border-primary ring-1 ring-primary",
+        badge: "bg-primary/10 text-foreground border-primary/35 dark:bg-primary/16",
+        activeBorder: "border-ring ring-1 ring-ring",
         dot: "bg-primary",
       };
     case "warning":
       return {
-        badge: "bg-warning/12 text-warning border-warning/40",
+        badge: "bg-warning/8 text-warning-foreground border-warning/30 dark:bg-warning/16",
         activeBorder: "border-warning ring-1 ring-warning",
         dot: "bg-warning",
       };
     case "success":
       return {
-        badge: "bg-success/12 text-success border-success/40",
+        badge: "bg-success/8 text-success-foreground border-success/30 dark:bg-success/16",
         activeBorder: "border-success ring-1 ring-success",
         dot: "bg-success",
       };
     case "purple":
       return {
-        badge: "bg-violet-500/12 text-violet-400 border-violet-500/40",
+        badge:
+          "bg-violet-500/10 text-violet-700 border-violet-500/30 dark:bg-violet-500/16 dark:text-violet-300",
         activeBorder: "border-violet-500 ring-1 ring-violet-500",
         dot: "bg-violet-500",
       };
     case "pink":
       return {
-        badge: "bg-pink-500/12 text-pink-400 border-pink-500/40",
+        badge:
+          "bg-pink-500/10 text-pink-700 border-pink-500/30 dark:bg-pink-500/16 dark:text-pink-300",
         activeBorder: "border-pink-500 ring-1 ring-pink-500",
         dot: "bg-pink-500",
       };
@@ -713,7 +715,7 @@ export function buildStagePrompt(input: {
   const { stage, isInitialTurn, basePrompt, bot, botNameFallback, columnMeta, extraSkills, lang } =
     input;
   const label = columnMeta?.label ?? stageLabel(stage, lang);
-  const headerLines: string[] = [`[Pipeline · ${label.toUpperCase()}]`];
+  const headerLines: string[] = [`[Pipeline: ${label}]`];
   const displayName = bot?.name ?? botNameFallback ?? null;
   if (displayName) {
     headerLines.push(
@@ -765,8 +767,8 @@ export function buildStagePrompt(input: {
       [
         tk(
           lang,
-          "Skill Bot (Threebot — gunakan secara default bila relevan; baca file SKILL.md lengkap jika butuh detail/referensi):",
-          "Bot Skills (Threebot — apply by default when relevant; read the full SKILL.md file if you need full details/references):",
+          "Skill Bot (Threebot: gunakan secara default bila relevan; baca file SKILL.md lengkap jika butuh detail/referensi):",
+          "Bot Skills (Threebot: apply by default when relevant; read the full SKILL.md file if you need full details/references):",
         ),
         skillBlocks.join("\n\n"),
       ].join("\n"),

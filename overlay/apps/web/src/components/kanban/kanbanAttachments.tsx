@@ -323,7 +323,7 @@ export function KanbanAttachmentTray({
               type="button"
               aria-label={tk(lang, `Hapus ${att.name}`, `Remove ${att.name}`)}
               onClick={() => onRemove(att.id)}
-              className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-background/85 text-foreground shadow-xs hover:bg-destructive hover:text-destructive-foreground"
+              className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-background/85 text-foreground shadow-xs outline-none transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <XIcon className="size-2.5" />
             </button>

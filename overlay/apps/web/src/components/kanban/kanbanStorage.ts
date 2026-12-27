@@ -54,6 +54,7 @@ export interface KanbanPrefs {
   readonly hideStale48h: boolean;
   readonly notifyOnReview: boolean;
   readonly showTodoColumn: boolean;
+  readonly showScheduledColumn?: boolean;
   readonly todoCategory: TodoColumnFilter;
   readonly focusMode?: boolean;
   readonly lang?: KanbanLangPref;
@@ -83,6 +84,7 @@ export const DEFAULT_PREFS: KanbanPrefs = {
   hideStale48h: false,
   notifyOnReview: true,
   showTodoColumn: true,
+  showScheduledColumn: false,
   todoCategory: "all",
   focusMode: false,
   lang: "auto",

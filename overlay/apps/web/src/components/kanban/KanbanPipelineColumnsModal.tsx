@@ -15,11 +15,19 @@ import {
 import { useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { DIALOG_BACKDROP_CLASS, DIALOG_SURFACE_CLASS } from "../ui/dialog-styles";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { KanbanBotPicker } from "./KanbanBotPicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker } from "./KanbanModelPicker";
 import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
+import {
+  KANBAN_FOCUS_RING_CLASS,
+  KANBAN_SELECT_CLASS,
+  KANBAN_TOGGLE_XS_CLASS,
+} from "./kanbanUiClasses";
 import {
   PIPELINE_COLUMN_COLORS,
   PIPELINE_COLUMN_PRESETS,
@@ -232,16 +240,19 @@ export function KanbanPipelineColumnsModal({
       aria-modal="true"
       aria-label={tk(lang, "Kelola kolom Pipeline", "Manage Pipeline columns")}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-4 backdrop-blur-md"
+      className={cn(DIALOG_BACKDROP_CLASS, "flex items-center justify-center p-4")}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border/70 bg-card shadow-2xl ring-1 ring-border/25"
+        className={cn(
+          DIALOG_SURFACE_CLASS,
+          "flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden",
+        )}
       >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <SlidersHorizontalIcon className="size-4 text-primary" />
+            <SlidersHorizontalIcon aria-hidden="true" className="size-4 text-foreground" />
             <div>
               <h2 className="text-sm font-semibold text-foreground">
                 {tk(lang, "Kelola Kolom Pipeline", "Manage Pipeline Columns")}
@@ -255,15 +266,20 @@ export function KanbanPipelineColumnsModal({
               </p>
             </div>
           </div>
-          <Button size="icon-xs" variant="ghost" onClick={onClose} aria-label={tk(lang, "Tutup", "Close")}>
-            <XIcon className="size-4" />
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            onClick={onClose}
+            aria-label={tk(lang, "Tutup", "Close")}
+          >
+            <XIcon aria-hidden="true" className="size-4" />
           </Button>
         </div>
 
         {/* Body */}
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-5 py-4">
           {/* Quick Presets */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/55 bg-muted/25 p-2.5">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/35 p-2.5">
             <span className="mr-1 text-2xs font-medium text-muted-foreground">
               {tk(lang, "Tambah preset:", "Add preset:")}
             </span>
@@ -273,17 +289,19 @@ export function KanbanPipelineColumnsModal({
                 type="button"
                 onClick={() => addPreset(preset)}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-2xs font-medium transition-opacity hover:opacity-90",
+                  "inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-2xs font-medium transition-opacity hover:opacity-90",
+                  KANBAN_FOCUS_RING_CLASS,
                   columnColorClasses(preset.color).badge,
                 )}
               >
-                <PlusIcon className="size-2.5" />
+                <PlusIcon aria-hidden="true" className="size-2.5" />
                 {preset.label}
               </button>
             ))}
             <div className="ml-auto flex items-center gap-1">
               <input
                 type="text"
+                aria-label={tk(lang, "Nama kolom custom", "Custom column name")}
                 value={customName}
                 onChange={(e) => setCustomName(e.currentTarget.value)}
                 onKeyDown={(e) => {
@@ -293,10 +311,10 @@ export function KanbanPipelineColumnsModal({
                   }
                 }}
                 placeholder={tk(lang, "Nama custom…", "Custom name…")}
-                className="h-6.5 w-28 rounded-md border border-border/70 bg-background px-2 text-2xs text-foreground outline-none focus:border-primary"
+                className={cn("h-6.5 w-28 px-2 text-2xs", KANBAN_SELECT_CLASS)}
               />
               <Button size="xs" variant="outline" disabled={!customName.trim()} onClick={addBlankCustom}>
-                <PlusIcon className="size-3" />
+                <PlusIcon aria-hidden="true" className="size-3" />
                 {tk(lang, "Tambah", "Add")}
               </Button>
             </div>
@@ -320,62 +338,65 @@ export function KanbanPipelineColumnsModal({
                 <div
                   key={col.id}
                   className={cn(
-                    "overflow-hidden rounded-xl border transition-colors",
+                    "overflow-hidden rounded-lg border transition-colors",
                     col.visible
-                      ? "border-border/70 bg-background/70"
-                      : "border-border/45 bg-muted/20 opacity-75",
+                      ? "border-border bg-card shadow-xs/5"
+                      : "border-border/60 bg-muted/25 opacity-75",
                   )}
                 >
                   <div className="flex items-center gap-2 px-3 py-2">
-                    <span className={cn("size-2.5 shrink-0 rounded-full", palette.dot)} />
+                    <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", palette.dot)} />
                     <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
                       {col.label}
-                      <span className="ml-1.5 font-mono text-[10px] font-normal text-muted-foreground">
+                      <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
                         {col.isBuiltIn ? tk(lang, "bawaan", "built-in") : tk(lang, "custom", "custom")}
                       </span>
                       {hiddenCount > 0 ? (
-                        <span className="ml-1.5 rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning">
+                        <Badge variant="warning" size="sm" className="ml-1.5 tabular-nums">
                           {tk(lang, `${hiddenCount} task`, `${hiddenCount} tasks`)}
-                        </span>
+                        </Badge>
                       ) : null}
                     </span>
 
                     <span className="hidden items-center gap-1 text-[10px] text-muted-foreground sm:inline-flex">
                       {col.autoAdvance ? (
-                        <span className="inline-flex items-center gap-0.5 rounded bg-success/12 px-1.5 py-0.5 font-medium text-success">
-                          <ZapIcon className="size-2.5" />
-                          {"Direct"}
-                        </span>
+                        <Badge variant="success" size="sm" className="gap-0.5">
+                          <ZapIcon aria-hidden="true" className="size-2.5" />
+                          {tk(lang, "Direct", "Direct")}
+                        </Badge>
                       ) : null}
                       {stageCfg.botName ? (
-                        <span className="rounded bg-muted/70 px-1.5 py-0.5">{stageCfg.botName}</span>
+                        <Badge variant="secondary" size="sm" className="font-normal">
+                          {stageCfg.botName}
+                        </Badge>
                       ) : null}
-                      <span className="rounded bg-muted/50 px-1.5 py-0.5 font-mono">
+                      <span className="rounded-sm bg-muted px-1.5 py-0.5 font-mono">
                         {stageCfg.interactionMode}
                       </span>
                     </span>
 
                     <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
                         disabled={idx === 0}
                         onClick={() => moveColumn(idx, -1)}
                         aria-label={tk(lang, "Geser ke atas", "Move up")}
-                        className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
                       >
-                        <ArrowUpIcon className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
+                        <ArrowUpIcon aria-hidden="true" className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
                         disabled={idx === draftColumns.length - 1}
                         onClick={() => moveColumn(idx, 1)}
                         aria-label={tk(lang, "Geser ke bawah", "Move down")}
-                        className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
                       >
-                        <ArrowDownIcon className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
+                        <ArrowDownIcon aria-hidden="true" className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
                         disabled={col.visible && visibleCount <= 1}
                         onClick={() => toggleVisible(col)}
                         aria-label={
@@ -383,47 +404,36 @@ export function KanbanPipelineColumnsModal({
                             ? tk(lang, "Sembunyikan kolom", "Hide column")
                             : tk(lang, "Tampilkan kolom", "Show column")
                         }
-                        className={cn(
-                          "rounded p-1 transition-colors disabled:opacity-30",
-                          col.visible
-                            ? "text-foreground hover:bg-muted"
-                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                        )}
                       >
                         {col.visible ? (
-                          <EyeIcon className="size-3.5" />
+                          <EyeIcon aria-hidden="true" className="size-3.5 text-foreground" />
                         ) : (
-                          <EyeOffIcon className="size-3.5" />
+                          <EyeOffIcon aria-hidden="true" className="size-3.5" />
                         )}
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant={isExpanded ? "secondary" : "outline"}
                         onClick={() => setExpandedId((cur) => (cur === col.id ? null : col.id))}
-                        className={cn(
-                          "rounded-md border px-2 py-0.5 text-2xs font-medium transition-colors",
-                          isExpanded
-                            ? "border-primary/45 bg-primary/10 text-primary"
-                            : "border-border/70 text-muted-foreground hover:text-foreground",
-                        )}
                       >
                         {tk(lang, "Atur", "Edit")}
-                      </button>
+                      </Button>
                       {!col.isBuiltIn ? (
-                        <button
-                          type="button"
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-destructive"
                           disabled={col.visible && visibleCount <= 1}
                           onClick={() => deleteColumn(col)}
                           aria-label={tk(lang, "Hapus kolom custom", "Delete custom column")}
-                          className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive disabled:opacity-30"
                         >
-                          <Trash2Icon className="size-3.5" />
-                        </button>
+                          <Trash2Icon aria-hidden="true" className="size-3.5" />
+                        </Button>
                       ) : null}
                     </div>
                   </div>
 
                   {isExpanded ? (
-                    <div className="flex flex-col gap-2.5 border-t border-border/55 bg-muted/15 px-3 py-3 text-2xs">
+                    <div className="flex flex-col gap-2.5 border-t border-border bg-muted/25 px-3 py-3 text-2xs">
                       <div className="flex flex-wrap items-center gap-2">
                         <label className="flex min-w-36 flex-1 flex-col gap-1">
                           <span className="text-[10px] font-medium text-muted-foreground">
@@ -433,7 +443,7 @@ export function KanbanPipelineColumnsModal({
                             type="text"
                             value={col.label}
                             onChange={(e) => updateColumn(col.id, { label: e.currentTarget.value })}
-                            className="h-7 rounded-md border border-border/70 bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+                            className={cn("h-7 px-2 text-xs", KANBAN_SELECT_CLASS)}
                           />
                         </label>
                         <label className="flex w-16 flex-col gap-1">
@@ -447,14 +457,14 @@ export function KanbanPipelineColumnsModal({
                             onChange={(e) =>
                               updateColumn(col.id, { shortCode: e.currentTarget.value.toUpperCase() })
                             }
-                            className="h-7 rounded-md border border-border/70 bg-background px-2 text-center font-mono text-xs text-foreground outline-none focus:border-primary"
+                            className={cn("h-7 px-2 text-center font-mono text-xs", KANBAN_SELECT_CLASS)}
                           />
                         </label>
                         <div className="flex flex-col gap-1">
                           <span className="text-[10px] font-medium text-muted-foreground">
                             {tk(lang, "Warna", "Color")}
                           </span>
-                          <div className="flex h-7 items-center gap-1 rounded-md border border-border/70 bg-background px-1.5">
+                          <div className="flex h-7 items-center gap-1 rounded-[var(--control-radius)] border border-input bg-background px-1.5 dark:bg-input/32">
                             {PIPELINE_COLUMN_COLORS.map((colorName: PipelineColumnColor) => (
                               <button
                                 key={colorName}
@@ -463,6 +473,7 @@ export function KanbanPipelineColumnsModal({
                                 onClick={() => updateColumn(col.id, { color: colorName })}
                                 className={cn(
                                   "size-3.5 rounded-full transition-transform",
+                                  KANBAN_FOCUS_RING_CLASS,
                                   columnColorClasses(colorName).dot,
                                   col.color === colorName
                                     ? "scale-110 ring-2 ring-foreground/60 ring-offset-1 ring-offset-background"
@@ -508,37 +519,40 @@ export function KanbanPipelineColumnsModal({
                           />
                         </div>
 
-                        <div className="inline-flex h-7 items-center rounded-md border border-border/70 bg-background p-0.5">
+                        <ToggleGroup
+                          aria-label={tk(lang, "Mode tahap", "Stage mode")}
+                          variant="segmented"
+                          size="segmented"
+                          value={[stageCfg.interactionMode]}
+                          onValueChange={(values) => {
+                            const next = values[0];
+                            if (next === "plan" || next === "default") {
+                              updateStage(col.id, { interactionMode: next });
+                            }
+                          }}
+                        >
                           {(["plan", "default"] as const).map((m) => (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => updateStage(col.id, { interactionMode: m })}
-                              className={cn(
-                                "rounded px-2 py-0.5 font-mono text-[10px] transition-colors",
-                                stageCfg.interactionMode === m
-                                  ? "bg-muted font-semibold text-foreground"
-                                  : "text-muted-foreground hover:text-foreground",
-                              )}
-                            >
+                            <Toggle key={m} value={m} className={cn(KANBAN_TOGGLE_XS_CLASS, "h-6 px-2 font-mono")}>
                               {m}
-                            </button>
+                            </Toggle>
                           ))}
-                        </div>
+                        </ToggleGroup>
 
                         <button
                           type="button"
+                          aria-pressed={col.autoAdvance === true}
                           onClick={() =>
                             updateColumn(col.id, { autoAdvance: !(col.autoAdvance ?? false) })
                           }
                           className={cn(
-                            "inline-flex h-7 items-center gap-1 rounded-md border px-2 text-2xs font-medium transition-colors",
+                            "inline-flex h-7 items-center gap-1 rounded-[var(--control-radius)] border px-2 text-2xs font-medium transition-colors",
+                            KANBAN_FOCUS_RING_CLASS,
                             col.autoAdvance
-                              ? "border-success/45 bg-success/12 text-success"
-                              : "border-border/70 bg-background text-muted-foreground hover:text-foreground",
+                              ? "border-success/35 bg-success/8 text-success-foreground dark:bg-success/16"
+                              : "border-input bg-background text-muted-foreground hover:text-foreground dark:bg-input/32",
                           )}
                         >
-                          <ZapIcon className="size-3" />
+                          <ZapIcon aria-hidden="true" className="size-3" />
                           {tk(lang, "Auto-advance (Direct)", "Auto-advance (Direct)")}
                         </button>
                       </div>
@@ -555,16 +569,18 @@ export function KanbanPipelineColumnsModal({
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
+                              aria-pressed={col.replaceDefaultPrompt === true}
                               onClick={() =>
                                 updateColumn(col.id, {
                                   replaceDefaultPrompt: !(col.replaceDefaultPrompt === true),
                                 })
                               }
                               className={cn(
-                                "rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                                "rounded-sm border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                                KANBAN_FOCUS_RING_CLASS,
                                 col.replaceDefaultPrompt
-                                  ? "border-warning/45 bg-warning/12 text-warning"
-                                  : "border-border/70 bg-background text-muted-foreground hover:text-foreground",
+                                  ? "border-warning/35 bg-warning/8 text-warning-foreground dark:bg-warning/16"
+                                  : "border-input bg-background text-muted-foreground hover:text-foreground dark:bg-input/32",
                               )}
                             >
                               {col.replaceDefaultPrompt
@@ -583,7 +599,10 @@ export function KanbanPipelineColumnsModal({
                                   replaceDefaultPrompt: true,
                                 })
                               }
-                              className="rounded border border-border/70 bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+                              className={cn(
+                                "rounded-sm border border-input bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:text-foreground dark:bg-input/32",
+                                KANBAN_FOCUS_RING_CLASS,
+                              )}
                             >
                               {tk(lang, "Muat bawaan", "Load default")}
                             </button>
@@ -604,7 +623,7 @@ export function KanbanPipelineColumnsModal({
                             "Contoh: Uji tampilan desktop & mobile… (ketik /, $, atau @)",
                             "Example: Test desktop & mobile UI… (type /, $, or @)",
                           )}
-                          className="w-full resize-none rounded-md border border-border/70 bg-background px-2.5 py-1.5 text-2xs text-foreground outline-none focus:border-primary"
+                          className={cn("w-full resize-none px-2.5 py-1.5 text-2xs", KANBAN_SELECT_CLASS)}
                         />
                       </div>
 
@@ -624,12 +643,14 @@ export function KanbanPipelineColumnsModal({
                                 <button
                                   key={skill.slug}
                                   type="button"
+                                  aria-pressed={checked}
                                   onClick={() => toggleSkillSlug(col, skill.slug)}
                                   className={cn(
-                                    "rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors",
+                                    "rounded-sm border px-2 py-0.5 font-mono text-[10px] transition-colors",
+                                    KANBAN_FOCUS_RING_CLASS,
                                     checked
-                                      ? "border-success/45 bg-success/12 font-semibold text-success"
-                                      : "border-border/70 bg-background text-muted-foreground hover:text-foreground",
+                                      ? "border-success/35 bg-success/8 font-semibold text-success-foreground dark:bg-success/16"
+                                      : "border-input bg-background text-muted-foreground hover:text-foreground dark:bg-input/32",
                                   )}
                                 >
                                   {skill.slug}
@@ -659,7 +680,7 @@ export function KanbanPipelineColumnsModal({
                             "Contoh: Baca ~/.agents/skills/ui-test/SKILL.md atau tulis checklist testing di sini…",
                             "Example: Read ~/.agents/skills/ui-test/SKILL.md or paste your testing checklist here…",
                           )}
-                          className="w-full resize-none rounded-md border border-border/70 bg-background px-2.5 py-1.5 text-2xs text-foreground outline-none focus:border-primary"
+                          className={cn("w-full resize-none px-2.5 py-1.5 text-2xs", KANBAN_SELECT_CLASS)}
                         />
                       </label>
                     </div>
@@ -671,9 +692,9 @@ export function KanbanPipelineColumnsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/60 bg-muted/15 px-5 py-3">
-          <Button size="xs" variant="ghost" onClick={resetDefaults}>
-            <RotateCcwIcon className="size-3.5" />
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/25 px-5 py-3">
+          <Button size="xs" variant="ghost-muted" onClick={resetDefaults}>
+            <RotateCcwIcon aria-hidden="true" className="size-3.5" />
             {tk(lang, "Reset default", "Reset defaults")}
           </Button>
           <div className="flex items-center gap-2">

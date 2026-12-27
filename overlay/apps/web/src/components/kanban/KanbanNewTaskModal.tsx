@@ -2,7 +2,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  FolderIcon,
   GitBranchIcon,
   ListPlusIcon,
   SendHorizontalIcon,
@@ -14,7 +13,11 @@ import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { DIALOG_BACKDROP_CLASS, DIALOG_SURFACE_CLASS } from "../ui/dialog-styles";
+import { Kbd } from "../ui/kbd";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
+import { KANBAN_FOCUS_RING_CLASS, KANBAN_TOGGLE_SM_CLASS } from "./kanbanUiClasses";
 import {
   KanbanAttachButton,
   KanbanAttachmentTray,
@@ -27,6 +30,7 @@ import {
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker, loadLastKanbanModel } from "./KanbanModelPicker";
 import { KanbanPipelinePicker } from "./KanbanPipelinePicker";
+import { KanbanProjectPicker } from "./KanbanProjectPicker";
 import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
 import type { KanbanPriority } from "./kanbanStorage";
 import {
@@ -135,7 +139,7 @@ export function KanbanNewTaskModal({
       if (event.defaultPrevented) return;
       if (
         document.querySelector(
-          "[data-model-picker-content], [data-model-picker-option-menu], [data-bot-picker-content]",
+          "[data-model-picker-content], [data-model-picker-option-menu], [data-bot-picker-content], [data-project-picker-content]",
         )
       ) {
         return;
@@ -223,7 +227,7 @@ export function KanbanNewTaskModal({
       aria-modal="true"
       aria-label={tk(lang, "Tugas baru", "New task")}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-4 backdrop-blur-md"
+      className={cn(DIALOG_BACKDROP_CLASS, "flex items-center justify-center p-4")}
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -246,27 +250,28 @@ export function KanbanNewTaskModal({
           void addFiles(files);
         }}
         className={cn(
-          "flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border bg-card shadow-2xl ring-1 ring-border/25 transition-all",
-          dragOver ? "border-primary ring-2 ring-primary/30" : "border-border/65",
+          DIALOG_SURFACE_CLASS,
+          "flex w-full max-w-xl flex-col overflow-visible transition-[border-color,box-shadow]",
+          dragOver && "border-ring ring-2 ring-ring/30",
         )}
       >
         {/* Top bar */}
-        <div className="flex items-center justify-between gap-2 border-b border-border/55 px-6 py-3.5">
+        <div className="flex items-center justify-between gap-2 rounded-t-2xl border-b border-border px-6 py-3.5">
           <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
             <span>{tk(lang, "Tugas baru", "New task")}</span>
             {dragOver ? (
-              <span className="rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium text-primary">
+              <span className="rounded-sm bg-accent px-2 py-0.5 text-2xs font-medium text-foreground">
                 {tk(lang, "Lepas untuk melampirkan file", "Drop to attach files")}
               </span>
             ) : null}
           </div>
           <Button
             size="icon-xs"
-            variant="ghost"
+            variant="ghost-muted"
             aria-label={tk(lang, "Tutup modal tugas baru", "Close new task modal")}
             onClick={onClose}
           >
-            <XIcon className="size-4" />
+            <XIcon aria-hidden="true" className="size-4" />
           </Button>
         </div>
 
@@ -275,6 +280,7 @@ export function KanbanNewTaskModal({
           <input
             type="text"
             autoFocus
+            aria-label={tk(lang, "Judul tugas", "Task title")}
             value={title}
             onChange={(e) => setTitle(e.currentTarget.value)}
             onPaste={(e) => {
@@ -295,7 +301,7 @@ export function KanbanNewTaskModal({
               }
             }}
             placeholder={tk(lang, "Judul tugas…", "Task title…")}
-            className="w-full bg-transparent text-base font-semibold tracking-tight text-foreground outline-none placeholder:text-muted-foreground/55"
+            className="w-full rounded-md bg-transparent text-base font-semibold tracking-tight text-foreground outline-none placeholder:text-placeholder focus-visible:ring-2 focus-visible:ring-ring"
           />
 
           <KanbanPromptTextarea
@@ -328,10 +334,10 @@ export function KanbanNewTaskModal({
             }}
             placeholder={tk(
               lang,
-              "Detail (ketik / $ @ untuk command/skill/file · Enter = Todo, Cmd/Ctrl+Enter = jalankan AI)…",
-              "Details (type / $ @ for command/skill/file · Enter = Todo, Cmd/Ctrl+Enter = run AI)…",
+              "Detail (ketik / $ @ untuk command, skill, atau file)…",
+              "Details (type / $ @ for commands, skills, or files)…",
             )}
-            className="min-h-24 w-full resize-none rounded-xl border border-border/65 bg-muted/20 px-3.5 py-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground/65 focus:border-ring focus:bg-background"
+            className="min-h-24 w-full resize-none rounded-lg border border-input bg-background px-3.5 py-2.5 text-xs leading-relaxed text-foreground outline-none transition-[border-color,box-shadow] placeholder:text-placeholder focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset dark:bg-input/32"
           />
 
           {attachments.length > 0 ? (
@@ -340,20 +346,14 @@ export function KanbanNewTaskModal({
 
           {/* Project, Model, Priority, Worktree controls */}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <label className="inline-flex h-7.5 items-center gap-1.5 rounded-lg border border-border/80 bg-muted/40 px-2.5 text-xs text-foreground transition-colors hover:border-border hover:bg-muted/80">
-              <FolderIcon className="size-3 shrink-0 text-muted-foreground" />
-              <select
-                value={selectedProject?.key ?? ""}
-                onChange={(e) => handleProjectChange(e.currentTarget.value)}
-                className="max-w-44 bg-transparent text-xs font-medium text-foreground outline-none"
-              >
-                {projectOptions.map((opt) => (
-                  <option key={opt.key} value={opt.key}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <KanbanProjectPicker
+              lang={lang}
+              options={projectOptions}
+              value={selectedProject?.key ?? ""}
+              onChange={handleProjectChange}
+              placement="top"
+              className="max-w-56"
+            />
 
             {!usePipeline ? (
               <KanbanModelPicker
@@ -365,7 +365,16 @@ export function KanbanNewTaskModal({
               />
             ) : null}
 
-            <div className="inline-flex h-7.5 items-center rounded-lg border border-border/70 bg-muted/35 p-0.5 text-2xs">
+            <ToggleGroup
+              aria-label={tk(lang, "Prioritas tugas", "Task priority")}
+              variant="segmented"
+              size="segmented"
+              value={[priority]}
+              onValueChange={(values) => {
+                const next = values[0];
+                if (next) setPriority(next as KanbanPriority);
+              }}
+            >
               {(
                 [
                   ["high", tk(lang, "Tinggi", "High")],
@@ -373,26 +382,15 @@ export function KanbanNewTaskModal({
                   ["low", tk(lang, "Rendah", "Low")],
                 ] as const
               ).map(([p, label]) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => setPriority(p)}
-                  className={cn(
-                    "rounded-md px-2 py-0.5 font-medium transition-colors",
-                    priority === p
-                      ? p === "high"
-                        ? "bg-destructive/15 text-destructive"
-                        : "bg-card text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
+                <Toggle key={p} value={p} className={cn(KANBAN_TOGGLE_SM_CLASS, "h-6.5")}>
                   {label}
-                </button>
+                </Toggle>
               ))}
-            </div>
+            </ToggleGroup>
 
             <button
               type="button"
+              aria-pressed={useWorktree}
               onClick={() => setUseWorktree((v) => !v)}
               aria-label={tk(
                 lang,
@@ -400,37 +398,41 @@ export function KanbanNewTaskModal({
                 "Create isolated Git worktree branch for this task",
               )}
               className={cn(
-                "inline-flex h-7.5 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
+                "inline-flex h-7.5 items-center gap-1 rounded-[var(--control-radius)] border px-2 text-2xs font-medium transition-colors",
+                KANBAN_FOCUS_RING_CLASS,
                 useWorktree
-                  ? "border-primary/40 bg-primary/12 text-primary"
-                  : "border-border/70 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  ? "border-ring bg-accent text-foreground"
+                  : "border-input bg-background text-muted-foreground hover:bg-accent/50 hover:text-foreground dark:bg-input/32",
               )}
             >
-              <GitBranchIcon className="size-3" />
+              <GitBranchIcon aria-hidden="true" className="size-3" />
               <span>{tk(lang, "Worktree baru", "Worktree")}</span>
             </button>
 
             <button
               type="button"
+              aria-pressed={usePipeline}
               onClick={() => setUsePipeline((v) => !v)}
               aria-label={tk(
                 lang,
-                "Aktifkan pipeline Plan → Execute dengan Bot/Model per tahap",
-                "Enable Plan → Execute pipeline with Bot/Model per stage",
+                "Aktifkan pipeline Plan ke Execute dengan Bot/Model per tahap",
+                "Enable Plan to Execute pipeline with Bot/Model per stage",
               )}
               className={cn(
-                "inline-flex h-7.5 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
+                "inline-flex h-7.5 items-center gap-1 rounded-[var(--control-radius)] border px-2 text-2xs font-medium transition-colors",
+                KANBAN_FOCUS_RING_CLASS,
                 usePipeline
-                  ? "border-info/45 bg-info/12 text-info"
-                  : "border-border/70 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  ? "border-info/35 bg-info/8 text-info-foreground dark:bg-info/16"
+                  : "border-input bg-background text-muted-foreground hover:bg-accent/50 hover:text-foreground dark:bg-input/32",
               )}
             >
-              <WorkflowIcon className="size-3" />
+              <WorkflowIcon aria-hidden="true" className="size-3" />
               <span>{tk(lang, "Pipeline", "Pipeline")}</span>
             </button>
 
             <button
               type="button"
+              aria-pressed={pipelineDirect && usePipeline}
               onClick={() => {
                 const next = !pipelineDirect;
                 setPipelineDirect(next);
@@ -444,13 +446,14 @@ export function KanbanNewTaskModal({
                 "Direct: auto-advance across stages on completion (enables Pipeline)",
               )}
               className={cn(
-                "inline-flex h-7.5 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
+                "inline-flex h-7.5 items-center gap-1 rounded-[var(--control-radius)] border px-2 text-2xs font-medium transition-colors",
+                KANBAN_FOCUS_RING_CLASS,
                 pipelineDirect && usePipeline
-                  ? "border-success/45 bg-success/12 text-success"
-                  : "border-border/70 bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  ? "border-success/35 bg-success/8 text-success-foreground dark:bg-success/16"
+                  : "border-input bg-background text-muted-foreground hover:bg-accent/50 hover:text-foreground dark:bg-input/32",
               )}
             >
-              <ZapIcon className="size-3" />
+              <ZapIcon aria-hidden="true" className="size-3" />
               <span>{tk(lang, "Direct", "Direct")}</span>
             </button>
           </div>
@@ -474,7 +477,7 @@ export function KanbanNewTaskModal({
         </div>
 
         {/* Footer actions */}
-        <div className="flex items-center justify-between gap-2 border-t border-border/55 bg-muted/15 px-6 py-3.5">
+        <div className="flex items-center justify-between gap-2 rounded-b-2xl border-t border-border bg-muted/25 px-6 py-3">
           <div className="flex items-center gap-1.5">
             <KanbanAttachButton
               lang={lang}
@@ -497,12 +500,16 @@ export function KanbanNewTaskModal({
 
           <div className="flex items-center gap-2">
             <Button size="xs" variant="outline" disabled={!canSubmit} onClick={handleLaunch}>
-              <SendHorizontalIcon className="size-3.5" />
-              {tk(lang, "Jalankan (⌘↵)", "Launch now (⌘↵)")}
+              <SendHorizontalIcon aria-hidden="true" className="size-3.5" />
+              <span>{tk(lang, "Jalankan", "Launch now")}</span>
+              <Kbd className="ml-0.5 h-4 min-w-4 text-[10px]">⌘↵</Kbd>
             </Button>
             <Button size="xs" disabled={!canSubmit} onClick={handleQueue}>
-              <ListPlusIcon className="size-3.5" />
-              {tk(lang, "Simpan ke Todo (↵)", "Save to Todo (↵)")}
+              <ListPlusIcon aria-hidden="true" className="size-3.5" />
+              <span>{tk(lang, "Simpan ke Todo", "Save to Todo")}</span>
+              <Kbd className="ml-0.5 h-4 min-w-4 bg-primary-foreground/20 text-[10px] text-primary-foreground">
+                ↵
+              </Kbd>
             </Button>
           </div>
         </div>

@@ -7,10 +7,10 @@ import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  BookOpenIcon,
   FileIcon,
   FolderIcon,
   Loader2Icon,
-  SparklesIcon,
   TerminalIcon,
 } from "lucide-react";
 import {
@@ -28,8 +28,11 @@ import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { projectEnvironment } from "../../state/projects";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { Badge } from "../ui/badge";
+import { Kbd } from "../ui/kbd";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import type { ThreebotBotSkill } from "./kanbanThreebot";
+import { KANBAN_FLOATING_SURFACE_CLASS, KANBAN_FOCUS_RING_CLASS } from "./kanbanUiClasses";
 
 export type PromptTriggerKind = "/" | "$" | "@";
 
@@ -167,7 +170,7 @@ export function KanbanPromptTextarea({
           skillMap.set(key, {
             id: `skill:${s.name}`,
             kind: "skill",
-            label: s.displayName ? `${s.name} · ${s.displayName}` : s.name,
+            label: s.displayName ? `${s.name} (${s.displayName})` : s.name,
             description: s.shortDescription ?? s.description,
             insertText: s.name,
             source: entry.displayName,
@@ -428,11 +431,12 @@ export function KanbanPromptTextarea({
         <div
           role="listbox"
           className={cn(
-            "absolute left-0 z-[70] flex max-h-60 w-full min-w-56 flex-col overflow-hidden rounded-xl border border-border/80 bg-popover shadow-xl ring-1 ring-border/30",
+            KANBAN_FLOATING_SURFACE_CLASS,
+            "absolute left-0 z-[70] flex max-h-60 w-full min-w-56 flex-col overflow-hidden",
             menuPlacement === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
           )}
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-border/50 bg-muted/35 px-2.5 py-1 text-[10px] font-medium text-muted-foreground">
+          <div className="flex shrink-0 items-center justify-between border-b border-border px-2.5 py-1.5 text-[10px] font-medium text-muted-foreground">
             <span>
               {trigger.kind === "@"
                 ? tk(lang, "File & Folder", "Files & Folders")
@@ -440,12 +444,16 @@ export function KanbanPromptTextarea({
                   ? tk(lang, "Skills", "Skills")
                   : tk(lang, "Perintah & Skills", "Commands & Skills")}
             </span>
-            <span className="font-mono opacity-70">{"↑↓ · ↵ · Esc"}</span>
+            <span className="inline-flex items-center gap-0.5">
+              <Kbd className="h-4 min-w-4 px-1 text-[9px]">↑↓</Kbd>
+              <Kbd className="h-4 min-w-4 px-1 text-[9px]">↵</Kbd>
+              <Kbd className="h-4 min-w-4 px-1 text-[9px]">Esc</Kbd>
+            </span>
           </div>
-          <div className="flex-1 overflow-y-auto p-1">
+          <div className="flex-1 overflow-y-auto overscroll-contain p-1">
             {trigger.kind === "@" && fileLoading && activeItems.length === 0 ? (
               <div className="flex items-center gap-1.5 px-2.5 py-2 text-2xs text-muted-foreground">
-                <Loader2Icon className="size-3 animate-spin" />
+                <Loader2Icon aria-hidden="true" className="size-3 animate-spin" />
                 <span>{tk(lang, "Mencari file…", "Searching files…")}</span>
               </div>
             ) : null}
@@ -463,19 +471,20 @@ export function KanbanPromptTextarea({
                   }}
                   onMouseEnter={() => setHighlightIdx(idx)}
                   className={cn(
-                    "flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-2xs transition-colors",
-                    active ? "bg-primary/12 text-foreground" : "text-muted-foreground hover:bg-muted/60",
+                    "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-2xs transition-colors",
+                    KANBAN_FOCUS_RING_CLASS,
+                    active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/55",
                   )}
                 >
-                  <span className="mt-0.5 shrink-0 opacity-80">
+                  <span className="mt-0.5 shrink-0 opacity-85" aria-hidden="true">
                     {item.kind === "directory" ? (
                       <FolderIcon className="size-3 text-info" />
                     ) : item.kind === "file" ? (
                       <FileIcon className="size-3" />
                     ) : item.kind === "skill" ? (
-                      <SparklesIcon className="size-3 text-success" />
+                      <BookOpenIcon className="size-3 text-success" />
                     ) : (
-                      <TerminalIcon className="size-3 text-primary" />
+                      <TerminalIcon className="size-3 text-foreground" />
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
@@ -484,9 +493,9 @@ export function KanbanPromptTextarea({
                         {item.label}
                       </span>
                       {item.source ? (
-                        <span className="shrink-0 rounded bg-muted/70 px-1 py-0 text-[9px] text-muted-foreground">
+                        <Badge variant="secondary" size="sm" className="shrink-0 font-normal">
                           {item.source}
-                        </span>
+                        </Badge>
                       ) : null}
                     </span>
                     {item.description ? (

@@ -2,8 +2,10 @@ import { BotIcon, CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { Badge } from "../ui/badge";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import type { ThreebotBotProfile } from "./kanbanThreebot";
+import { KANBAN_FLOATING_SURFACE_CLASS, KANBAN_FOCUS_RING_CLASS } from "./kanbanUiClasses";
 
 export interface KanbanBotPickerProps {
   readonly lang: KanbanLang;
@@ -82,9 +84,10 @@ export function KanbanBotPicker({
           setHighlightIdx(0);
         }}
         className={cn(
-          "inline-flex w-full min-w-0 items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/35 text-foreground outline-none transition-colors hover:border-border hover:bg-muted/65 focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55",
+          "inline-flex w-full min-w-0 items-center justify-between gap-1.5 rounded-[var(--control-radius)] border border-input bg-background not-dark:bg-clip-padding text-foreground shadow-xs/5 transition-[background-color,border-color] hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-55 dark:bg-input/32 dark:hover:bg-input/56",
+          KANBAN_FOCUS_RING_CLASS,
           compact ? "h-7 px-2 text-2xs" : "h-7.5 px-2.5 text-xs",
-          open && "border-border bg-muted/70",
+          open && "border-ring bg-accent/50",
         )}
       >
         <span className="flex min-w-0 items-center gap-1.5 truncate">
@@ -135,15 +138,17 @@ export function KanbanBotPicker({
             }
           }}
           className={cn(
-            "absolute left-0 z-[80] flex w-56 max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border/80 bg-popover shadow-xl ring-1 ring-border/30",
+            KANBAN_FLOATING_SURFACE_CLASS,
+            "absolute left-0 z-[80] flex w-56 max-w-[calc(100vw-2rem)] flex-col overflow-hidden",
             placement === "top" ? "bottom-full mb-1.5" : "top-full mt-1.5",
           )}
         >
-          <div className="flex items-center gap-1.5 border-b border-border/55 bg-muted/25 px-2.5 py-1.5">
+          <div className="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5">
             <SearchIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
             <input
               ref={searchRef}
               type="text"
+              aria-label={tk(lang, "Cari bot Threebot", "Search Threebot bots")}
               value={query}
               onChange={(e) => {
                 setQuery(e.currentTarget.value);
@@ -152,11 +157,11 @@ export function KanbanBotPicker({
               spellCheck={false}
               autoComplete="off"
               placeholder={tk(lang, "Cari bot Threebot…", "Search Threebot bots…")}
-              className="w-full bg-transparent text-2xs text-foreground outline-none placeholder:text-muted-foreground/70"
+              className="w-full bg-transparent text-2xs text-foreground outline-none placeholder:text-placeholder"
             />
           </div>
 
-          <div className="max-h-56 overflow-y-auto p-1">
+          <div className="max-h-56 overflow-y-auto overscroll-contain p-1">
             {options.map((bot, idx) => {
               const isSelected = bot === null ? !value : value === bot.slug;
               const isHighlighted = idx === safeIdx;
@@ -177,10 +182,11 @@ export function KanbanBotPicker({
                     selectOption(bot);
                   }}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-2xs outline-none transition-colors",
+                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-2xs transition-colors",
+                    KANBAN_FOCUS_RING_CLASS,
                     isHighlighted
-                      ? "bg-primary/12 text-foreground"
-                      : "text-foreground/85 hover:bg-muted/60",
+                      ? "bg-accent text-foreground"
+                      : "text-foreground/85 hover:bg-accent/55",
                   )}
                 >
                   {bot ? (
@@ -198,9 +204,9 @@ export function KanbanBotPicker({
                         {bot ? bot.name : tk(lang, "Tanpa Bot (model saja)", "No Bot (model only)")}
                       </span>
                       {metaParts.length > 0 ? (
-                        <span className="shrink-0 rounded bg-success/12 px-1 py-0 text-[9px] font-medium text-success">
-                          {metaParts.join(" · ")}
-                        </span>
+                        <Badge variant="success" size="sm" className="shrink-0 font-normal">
+                          {metaParts.join(", ")}
+                        </Badge>
                       ) : null}
                     </span>
                     {bot?.label ? (
@@ -210,7 +216,7 @@ export function KanbanBotPicker({
                     ) : null}
                   </span>
                   {isSelected ? (
-                    <CheckIcon aria-hidden="true" className="size-3 shrink-0 text-primary" />
+                    <CheckIcon aria-hidden="true" className="size-3 shrink-0 text-foreground" />
                   ) : null}
                 </button>
               );

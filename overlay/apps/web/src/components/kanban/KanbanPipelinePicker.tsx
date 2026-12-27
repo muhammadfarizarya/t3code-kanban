@@ -10,9 +10,11 @@ import {
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { Badge } from "../ui/badge";
 import { KanbanBotPicker } from "./KanbanBotPicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker } from "./KanbanModelPicker";
+import { KANBAN_FOCUS_RING_CLASS } from "./kanbanUiClasses";
 import {
   DEFAULT_PIPELINE_COLUMNS,
   type PipelineColumnMeta,
@@ -83,7 +85,7 @@ export function KanbanPipelinePicker({
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 rounded-xl border border-border/65 bg-muted/25",
+        "flex flex-col gap-2 rounded-lg border border-border bg-muted/35",
         compact ? "p-2.5" : "p-3",
       )}
     >
@@ -93,11 +95,11 @@ export function KanbanPipelinePicker({
         </span>
         {bots.length === 0 ? (
           <span className="opacity-75">
-            {tk(lang, "Bot Threebot tidak terdeteksi — pilih model manual", "No Threebot bots found — pick models manually")}
+            {tk(lang, "Bot Threebot tidak terdeteksi: pilih model manual", "No Threebot bots found: pick models manually")}
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 opacity-85">
-            <BotIcon className="size-3" />
+            <BotIcon aria-hidden="true" className="size-3" />
             {tk(lang, `${bots.length} Bot ditemukan`, `${bots.length} Bots found`)}
           </span>
         )}
@@ -122,12 +124,13 @@ export function KanbanPipelinePicker({
               className={cn(
                 "flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-2 transition-colors",
                 cfg.enabled
-                  ? "border-border/70 bg-card/85"
-                  : "border-border/40 bg-muted/20 opacity-60",
+                  ? "border-border bg-card shadow-xs/5"
+                  : "border-border/60 bg-muted/25 opacity-60",
               )}
             >
               <button
                 type="button"
+                aria-pressed={cfg.enabled}
                 disabled={!canDisable}
                 onClick={() => onChangeStage(stage, { enabled: !cfg.enabled })}
                 aria-label={tk(
@@ -136,8 +139,9 @@ export function KanbanPipelinePicker({
                   `Toggle ${col.label} stage`,
                 )}
                 className={cn(
-                  "inline-flex min-w-22 shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-2xs font-semibold transition-colors",
-                  cfg.enabled ? palette.badge : "bg-muted text-muted-foreground",
+                  "inline-flex min-w-22 shrink-0 items-center gap-1.5 rounded-sm border px-1.5 py-1 text-2xs font-medium transition-colors",
+                  KANBAN_FOCUS_RING_CLASS,
+                  cfg.enabled ? palette.badge : "border-transparent bg-muted text-muted-foreground",
                 )}
               >
                 {cfg.enabled ? (
@@ -173,9 +177,9 @@ export function KanbanPipelinePicker({
                 }
                 if (activeBot.memory) badges.push("mem");
                 return (
-                  <span className="shrink-0 rounded bg-success/12 px-1.5 py-0.5 text-[10px] font-medium text-success">
-                    {badges.join(" · ")}
-                  </span>
+                  <Badge variant="success" size="sm" className="shrink-0 font-normal">
+                    {badges.join(", ")}
+                  </Badge>
                 );
               })()}
 
@@ -191,9 +195,9 @@ export function KanbanPipelinePicker({
                 />
               </div>
 
-              <span className="shrink-0 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              <Badge variant="secondary" size="sm" className="shrink-0 font-mono font-normal">
                 {cfg.interactionMode === "plan" ? "plan" : "default"}
-              </span>
+              </Badge>
             </div>
           );
         })}

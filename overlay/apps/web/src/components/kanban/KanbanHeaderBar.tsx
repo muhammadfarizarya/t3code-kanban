@@ -6,6 +6,7 @@ import {
   BellOffIcon,
   FocusIcon,
   FolderKanbanIcon,
+  GanttChartIcon,
   KanbanSquareIcon,
   ListIcon,
   PanelLeftOpenIcon,
@@ -156,6 +157,7 @@ export function KanbanHeaderBar({
                 ["pipeline", tk(lang, "Pipeline", "Pipeline"), WorkflowIcon],
                 ["projects", tk(lang, "Proyek", "Projects"), FolderKanbanIcon],
                 ["list", tk(lang, "Daftar", "List"), ListIcon],
+                ["gantt", tk(lang, "Gantt", "Gantt"), GanttChartIcon],
               ] as const
             ).map(([mode, label, Icon]) => (
               <Toggle key={mode} value={mode} className={KANBAN_TOGGLE_MD_CLASS}>

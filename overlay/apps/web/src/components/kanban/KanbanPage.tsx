@@ -64,6 +64,7 @@ import {
   mergePipelineDefaults,
   mergeSyncedRecords,
   mergeThreadPipelines,
+  mergeThreadSchedules,
   parseBacklogFile,
   syncKanbanBacklog,
   visibleCollections as filterVisibleCollections,
@@ -71,9 +72,11 @@ import {
 } from "./kanbanBacklogSync";
 import { loadLastKanbanModel } from "./KanbanModelPicker";
 import { KanbanColumnPromptModal } from "./KanbanColumnPromptModal";
+import { KanbanEditTodoModal } from "./KanbanEditTodoModal";
 import { KanbanNewTaskModal, type NewTaskDraftPayload } from "./KanbanNewTaskModal";
 import { KanbanPipelineColumnsModal } from "./KanbanPipelineColumnsModal";
 import { KanbanPipelineView, type PipelineColumnId } from "./KanbanPipelineView";
+import { KanbanGanttView } from "./KanbanGanttView";
 import { KanbanPreviewDrawer } from "./KanbanPreviewDrawer";
 import { KanbanThreadCard, type ThreadCardStageBadge } from "./KanbanThreadCard";
 import {
@@ -106,6 +109,7 @@ import {
   loadKanbanTodos,
   loadPipelineDefaults,
   loadThreadPipelines,
+  loadThreadSchedules,
   notifyKanbanPrefsChanged,
   nowIsoString,
   playSoftNotificationTone,
@@ -114,10 +118,12 @@ import {
   saveKanbanTodos,
   savePipelineDefaults,
   saveThreadPipelines,
+  saveThreadSchedules,
   subscribeKanbanPreviewRequest,
   type CollectionStatus,
   type KanbanCollection,
   type KanbanPrefs,
+  type KanbanTaskSchedule,
   type KanbanTodoItem,
 } from "./kanbanStorage";
 import {
@@ -161,6 +167,8 @@ export function KanbanPage() {
     useState<PipelineDefaults>(loadPipelineDefaults);
   const [threadPipelines, setThreadPipelines] =
     useState<Record<string, KanbanTaskPipeline>>(loadThreadPipelines);
+  const [threadSchedules, setThreadSchedules] =
+    useState<Record<string, KanbanTaskSchedule>>(loadThreadSchedules);
   const [threebotBots, setThreebotBots] = useState<readonly ThreebotBotProfile[]>([]);
   const [pipelineDragOverCol, setPipelineDragOverCol] = useState<PipelineColumnId | null>(null);
   const [managingPipelineColumns, setManagingPipelineColumns] = useState(false);
@@ -174,6 +182,7 @@ export function KanbanPage() {
   const collectionsRef = useRef<readonly KanbanCollection[]>(collections);
   const pipelineDefaultsRef = useRef<PipelineDefaults>(pipelineDefaults);
   const threadPipelinesRef = useRef<Record<string, KanbanTaskPipeline>>(threadPipelines);
+  const threadSchedulesRef = useRef<Record<string, KanbanTaskSchedule>>(threadSchedules);
   const syncTimerRef = useRef<number | null>(null);
   const syncInFlightRef = useRef(false);
   const autoAdvancedRef = useRef<Map<string, string>>(new Map());
@@ -181,11 +190,13 @@ export function KanbanPage() {
   collectionsRef.current = collections;
   pipelineDefaultsRef.current = pipelineDefaults;
   threadPipelinesRef.current = threadPipelines;
+  threadSchedulesRef.current = threadSchedules;
   const [search, setSearch] = useState("");
   const [dragOverCol, setDragOverCol] = useState<BoardColumnId | null>(null);
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(new Set());
 
   const [addingTodo, setAddingTodo] = useState(false);
+  const [editingTodoId, setEditingTodoId] = useState<string | null>(null);
 
   const [addingCollection, setAddingCollection] = useState(false);
   const [col4Mode, setCol4Mode] = useState<"viewed" | "archived">("viewed");
@@ -214,6 +225,7 @@ export function KanbanPage() {
         event.ctrlKey ||
         event.altKey ||
         addingTodo ||
+        editingTodoId !== null ||
         previewKey !== null ||
         editingThreadKey !== null ||
         addingCollection ||
@@ -236,6 +248,7 @@ export function KanbanPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     addingTodo,
+    editingTodoId,
     previewKey,
     editingThreadKey,
     addingCollection,
@@ -303,6 +316,7 @@ export function KanbanPage() {
         localCollections: collectionsRef.current,
         localPipelineDefaults: pipelineDefaultsRef.current,
         localThreadPipelines: threadPipelinesRef.current,
+        localThreadSchedules: threadSchedulesRef.current,
         writeIfChanged: opts?.writeIfChanged ?? true,
       });
       todosRef.current = snap.todos;
@@ -320,6 +334,10 @@ export function KanbanPage() {
       threadPipelinesRef.current = nextThreadPipelines;
       setThreadPipelines(nextThreadPipelines);
       saveThreadPipelines(nextThreadPipelines);
+      const nextThreadSchedules = { ...snap.threadSchedules };
+      threadSchedulesRef.current = nextThreadSchedules;
+      setThreadSchedules(nextThreadSchedules);
+      saveThreadSchedules(nextThreadSchedules);
       setLastSyncedAt(snap.syncedAt);
       setLastSyncError(null);
       setSyncPhase("synced");
@@ -1059,6 +1077,8 @@ export function KanbanPage() {
       priority: payload.priority,
       modelSelection: payload.modelSelection,
       useWorktree: payload.useWorktree === true,
+      ...(payload.startDate ? { startDate: payload.startDate } : {}),
+      ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
       ...(payload.pipeline ? { pipeline: payload.pipeline } : {}),
       createdAt: now,
       updatedAt: now,
@@ -1103,6 +1123,8 @@ export function KanbanPage() {
         prompt: patch.prompt,
         priority: patch.priority,
         useWorktree: patch.useWorktree,
+        ...(patch.startDate ? { startDate: patch.startDate } : { startDate: undefined }),
+        ...(patch.dueDate ? { dueDate: patch.dueDate } : { dueDate: undefined }),
         pipeline: nextPipeline,
         updatedAt: now,
       };
@@ -1110,6 +1132,46 @@ export function KanbanPage() {
     todosRef.current = next;
     setTodos(next);
     saveKanbanTodos(next);
+    scheduleBacklogSync();
+  };
+
+  const handleUpdateTodoSchedule = (
+    todoId: string,
+    nextDates: { readonly startDate?: string | undefined; readonly dueDate?: string | undefined },
+  ) => {
+    const now = nowIsoString();
+    const next = todosRef.current.map((t) =>
+      t.id === todoId
+        ? {
+            ...t,
+            startDate: nextDates.startDate || undefined,
+            dueDate: nextDates.dueDate || undefined,
+            updatedAt: now,
+          }
+        : t,
+    );
+    todosRef.current = next;
+    setTodos(next);
+    saveKanbanTodos(next);
+    scheduleBacklogSync();
+  };
+
+  const handleUpdateThreadSchedule = (
+    threadKey: string,
+    nextDates: { readonly startDate?: string | undefined; readonly dueDate?: string | undefined },
+  ) => {
+    const entry: KanbanTaskSchedule = {
+      ...(nextDates.startDate ? { startDate: nextDates.startDate } : {}),
+      ...(nextDates.dueDate ? { dueDate: nextDates.dueDate } : {}),
+      updatedAt: nowIsoString(),
+    };
+    const nextMap = {
+      ...threadSchedulesRef.current,
+      [threadKey]: entry,
+    };
+    threadSchedulesRef.current = nextMap;
+    setThreadSchedules(nextMap);
+    saveThreadSchedules(nextMap);
     scheduleBacklogSync();
   };
 
@@ -1181,6 +1243,12 @@ export function KanbanPage() {
       pipeline: pipeline && firstStage ? { ...pipeline, activeStage: firstStage } : null,
     });
     if (createdThreadId) {
+      if (payload.startDate || payload.dueDate) {
+        handleUpdateThreadSchedule(`${proj.project.environmentId}:${createdThreadId}`, {
+          startDate: payload.startDate,
+          dueDate: payload.dueDate,
+        });
+      }
       toastManager.add({
         type: "success",
         title: tk(
@@ -1279,6 +1347,12 @@ export function KanbanPage() {
       pipeline: nextPipeline,
     });
     if (createdThreadId) {
+      if (todo.startDate || todo.dueDate) {
+        handleUpdateThreadSchedule(`${todo.environmentId}:${createdThreadId}`, {
+          startDate: todo.startDate,
+          dueDate: todo.dueDate,
+        });
+      }
       const now = nowIsoString();
       const next = activeSyncAnchor
         ? todos.map((t) => (t.id === todo.id ? { ...t, updatedAt: now, deletedAt: now } : t))
@@ -1534,6 +1608,15 @@ export function KanbanPage() {
         threadPipelinesRef.current = mergedPipelines;
         setThreadPipelines(mergedPipelines);
         saveThreadPipelines(mergedPipelines);
+      }
+      if (parsed.threadSchedules) {
+        const mergedSchedules = mergeThreadSchedules(
+          threadSchedulesRef.current,
+          parsed.threadSchedules,
+        );
+        threadSchedulesRef.current = mergedSchedules;
+        setThreadSchedules(mergedSchedules);
+        saveThreadSchedules(mergedSchedules);
       }
       scheduleBacklogSync();
       toastManager.add({
@@ -1818,6 +1901,7 @@ export function KanbanPage() {
         collections={visibleCollectionList}
         tagMenuOpen={tagMenuThreadKey === item.key}
         stageBadge={stageBadge}
+        schedule={threadSchedules[item.key]}
         onDragStart={onDragStartThread}
         onSelectPreview={selectThreadPreview}
         onOpenFull={(target) => openThread(target.thread)}
@@ -1940,6 +2024,7 @@ export function KanbanPage() {
             collectionsRef.current,
             pipelineDefaultsRef.current,
             threadPipelinesRef.current,
+            threadSchedulesRef.current,
           )
         }
         onImportBacklog={(file) => void handleImportBacklog(file)}
@@ -2183,6 +2268,18 @@ export function KanbanPage() {
             onCommitRename={commitCardRename}
             onCancelRename={cancelCardRename}
           />
+        ) : prefs.view === "gantt" ? (
+          <KanbanGanttView
+            lang={lang}
+            todos={visibleManualTodos}
+            threads={[...runningItems, ...confirmItems, ...viewedItems, ...archivedItems]}
+            threadSchedules={threadSchedules}
+            onUpdateTodoSchedule={handleUpdateTodoSchedule}
+            onUpdateThreadSchedule={handleUpdateThreadSchedule}
+            onSelectThread={selectThreadPreview}
+            onEditTodo={(todo) => setEditingTodoId(todo.id)}
+            onLaunchTodo={(todo) => void handleLaunchTodo(todo)}
+          />
         ) : (
           <KanbanListView
             lang={lang}
@@ -2281,8 +2378,27 @@ export function KanbanPage() {
             onUnsettle={() => handleUnsettle(previewItem)}
             onTogglePin={() => handleTogglePin(previewItem)}
             onRename={(nextTitle) => handleRenameThread(previewItem, nextTitle)}
+            schedule={threadSchedules[previewItem.key]}
+            onChangeSchedule={(next) => handleUpdateThreadSchedule(previewItem.key, next)}
           />
         ) : null}
+
+        {editingTodoId ? (() => {
+          const targetTodo = todos.find((t) => t.id === editingTodoId);
+          if (!targetTodo) return null;
+          return (
+            <KanbanEditTodoModal
+              lang={lang}
+              todo={targetTodo}
+              projectWorkspaceRoots={projectWorkspaceRoots}
+              threebotSkills={allThreebotSkills}
+              onSave={handleUpdateTodo}
+              onDelete={handleDeleteTodo}
+              onLaunch={(todo) => void handleLaunchTodo(todo)}
+              onClose={() => setEditingTodoId(null)}
+            />
+          );
+        })() : null}
 
         {managingPipelineColumns ? (
           <KanbanPipelineColumnsModal

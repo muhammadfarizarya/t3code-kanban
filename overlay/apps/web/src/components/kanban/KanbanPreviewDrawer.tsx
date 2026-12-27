@@ -42,6 +42,7 @@ import {
   ChevronRightIcon,
   EyeIcon,
   FileDiffIcon,
+  FolderTreeIcon,
   ListChecksIcon,
   Loader2Icon,
   PencilIcon,
@@ -111,10 +112,16 @@ import {
 import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker } from "./KanbanModelPicker";
 import {
+  KanbanProjectSearchOverlay,
+  type ProjectSearchMode,
+} from "./KanbanProjectSearchOverlay";
+import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
+import {
   DEFAULT_PIPELINE_COLUMNS,
   type KanbanTaskPipeline,
   type PipelineColumnMeta,
   type PipelineStageId,
+  type ThreebotBotSkill,
   columnColorClasses,
   getNextPipelineStage,
   stageLabel,
@@ -123,6 +130,7 @@ import { formatModelTag } from "./kanbanTypes";
 import { KanbanVoiceButton } from "./KanbanVoiceButton";
 
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const FileBrowserPanel = lazy(() => import("../files/FileBrowserPanel"));
 const DiffPanel = lazy(() => import("../DiffPanel"));
 const SPLIT_WIDTH_STORAGE_KEY = "t3.kanban.split-width.v1";
 
@@ -160,6 +168,7 @@ interface KanbanPreviewDrawerProps {
   readonly remainingConfirmCount?: number;
   readonly pipeline?: KanbanTaskPipeline | null;
   readonly pipelineColumns?: readonly PipelineColumnMeta[];
+  readonly threebotSkills?: readonly ThreebotBotSkill[];
   readonly onAdvancePipelineStage?: (stage: PipelineStageId) => void;
   readonly onTogglePipelineDirect?: () => void;
   readonly onAttachDefaultPipeline?: () => void;
@@ -354,6 +363,7 @@ export function KanbanPreviewDrawer({
   remainingConfirmCount = 0,
   pipeline = null,
   pipelineColumns,
+  threebotSkills = [],
   onAdvancePipelineStage,
   onTogglePipelineDirect,
   onAttachDefaultPipeline,
@@ -408,12 +418,14 @@ export function KanbanPreviewDrawer({
     () => useRightPanelStore.getState().userActionRevisionByThreadKey[item.key] ?? 0,
   );
   const [showDiffSplitPane, setShowDiffSplitPane] = useState(false);
+  const [showFilesSplitPane, setShowFilesSplitPane] = useState(false);
+  const [projectSearchMode, setProjectSearchMode] = useState<ProjectSearchMode | null>(null);
   const [splitWidthPct, setSplitWidthPct] = useState<number>(loadSplitWidthPct);
   const splitBodyRef = useRef<HTMLDivElement | null>(null);
   const activeFileSurface =
     activeRightSurface && activeRightSurface.kind === "file" ? activeRightSurface : null;
   const showFileSplitPane = activeFileSurface !== null && rightPanelRevision > dismissedPanelRev;
-  const showAnySplitPane = showFileSplitPane || showDiffSplitPane;
+  const showAnySplitPane = showFileSplitPane || showDiffSplitPane || showFilesSplitPane;
 
   const [replyText, setReplyTextState] = useState(
     () => useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "",
@@ -461,10 +473,28 @@ export function KanbanPreviewDrawer({
     detail: (input) => orchestrationEnvironment.turnItem({ environmentId, input }),
   }));
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture-phase listener catches Ctrl/Cmd+P and Ctrl/Cmd+Shift+F before browser print or CodeMirror handlers
+  useEffect(() => {
+    if (!item.workspaceRoot) return;
+    const onSearchShortcut = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const isQuickOpen = !event.shiftKey && (key === "p" || event.code === "KeyP");
+      const isContentSearch = event.shiftKey && (key === "f" || event.code === "KeyF");
+      if (!isQuickOpen && !isContentSearch) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setProjectSearchMode(isQuickOpen ? "files" : "contents");
+    };
+    window.addEventListener("keydown", onSearchShortcut, { capture: true });
+    return () => window.removeEventListener("keydown", onSearchShortcut, { capture: true });
+  }, [item.workspaceRoot]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape, Alt+Arrow, Cmd+Shift+A, and Cmd+Shift+D modal shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditingTitle || event.defaultPrevented) return;
+      if (isEditingTitle || event.defaultPrevented || projectSearchMode !== null) return;
       if (document.querySelector("[data-model-picker-content], [data-model-picker-option-menu]")) {
         return;
       }
@@ -473,6 +503,8 @@ export function KanbanPreviewDrawer({
           setDismissedPanelRev(rightPanelRevision);
         } else if (showDiffSplitPane) {
           setShowDiffSplitPane(false);
+        } else if (showFilesSplitPane) {
+          setShowFilesSplitPane(false);
         } else {
           onClose();
         }
@@ -504,10 +536,13 @@ export function KanbanPreviewDrawer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     isEditingTitle,
+    projectSearchMode,
     showFileSplitPane,
     showDiffSplitPane,
+    showFilesSplitPane,
     rightPanelRevision,
     item.column,
+    item.workspaceRoot,
     onClose,
     onPrev,
     onNext,
@@ -1107,18 +1142,38 @@ export function KanbanPreviewDrawer({
                 </span>
               ) : null}
               {item.workspaceRoot ? (
-                <Button
-                  size="xs"
-                  variant={showDiffSplitPane && !showFileSplitPane ? "secondary" : "ghost"}
-                  aria-label={tk(lang, "Tampilkan/sembunyikan Git Diff", "Toggle Git Diff pane")}
-                  onClick={() => {
-                    if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
-                    setShowDiffSplitPane((v) => !v);
-                  }}
-                >
-                  <FileDiffIcon className="size-3.5" />
-                  {latestCheckpointFileCount > 0 ? `Diff (${latestCheckpointFileCount})` : "Diff"}
-                </Button>
+                <>
+                  <Button
+                    size="xs"
+                    variant={
+                      showDiffSplitPane && !showFileSplitPane && !showFilesSplitPane
+                        ? "secondary"
+                        : "ghost"
+                    }
+                    aria-label={tk(lang, "Tampilkan/sembunyikan Git Diff", "Toggle Git Diff pane")}
+                    onClick={() => {
+                      if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                      setShowFilesSplitPane(false);
+                      setShowDiffSplitPane((v) => !v);
+                    }}
+                  >
+                    <FileDiffIcon className="size-3.5" />
+                    {latestCheckpointFileCount > 0 ? `Diff (${latestCheckpointFileCount})` : "Diff"}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant={showFilesSplitPane && !showFileSplitPane ? "secondary" : "ghost"}
+                    aria-label={tk(lang, "Tampilkan/sembunyikan Files", "Toggle Files browser pane")}
+                    onClick={() => {
+                      if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                      setShowDiffSplitPane(false);
+                      setShowFilesSplitPane((v) => !v);
+                    }}
+                  >
+                    <FolderTreeIcon className="size-3.5" />
+                    {tk(lang, "Files", "Files")}
+                  </Button>
+                </>
               ) : null}
               {item.column === "confirm" && onMarkViewedAndNext ? (
                 <Button
@@ -1354,7 +1409,7 @@ export function KanbanPreviewDrawer({
         </div>
 
         {/* Main Body: Native Timeline + Resizable Split File/PPT/Diff Pane */}
-        <div ref={splitBodyRef} className="flex min-h-0 flex-1 overflow-hidden">
+        <div ref={splitBodyRef} className="relative flex min-h-0 flex-1 overflow-hidden">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {/* Native T3 Chat Timeline */}
             <div
@@ -1584,16 +1639,23 @@ export function KanbanPreviewDrawer({
                   />
                 ) : null}
 
-                <textarea
-                  ref={textareaRef}
+                <KanbanPromptTextarea
+                  lang={lang}
+                  textareaRef={textareaRef}
                   rows={2}
                   value={replyText}
-                  onChange={(e) => {
-                    const el = e.currentTarget;
-                    setReplyText(el.value);
+                  onValueChange={(next) => {
+                    setReplyText(next);
+                  }}
+                  onResize={(el) => {
                     el.style.height = "auto";
                     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
                   }}
+                  environmentId={environmentId}
+                  cwd={item.workspaceRoot}
+                  modelSelection={selectedModel}
+                  threebotSkills={threebotSkills}
+                  menuPlacement="top"
                   onPaste={(e) => {
                     const files = extractClipboardFiles(e.clipboardData);
                     if (files.length > 0) {
@@ -1663,8 +1725,8 @@ export function KanbanPreviewDrawer({
                           )
                         : tk(
                             lang,
-                            "Balas, tempel screenshot/file, atau tekan ↑ untuk riwayat…",
-                            "Reply, paste screenshots/files, or press ↑ to recall…",
+                            "Balas (/ $ @ untuk command/skill/file), tempel screenshot, atau ↑ riwayat…",
+                            "Reply (/ $ @ for command/skill/file), paste screenshots, or ↑ history…",
                           )
                   }
                   className="min-h-10 max-h-40 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/65"
@@ -1807,19 +1869,59 @@ export function KanbanPreviewDrawer({
                         ? (activeFileSurface.attachment?.name ??
                           activeFileSurface.relativePath ??
                           tk(lang, "Pratinjau file", "File preview"))
-                        : tk(lang, "Perubahan (Git Diff)", "Changes (Git Diff)")}
+                        : showFilesSplitPane
+                          ? tk(lang, "Files proyek", "Project files")
+                          : tk(lang, "Perubahan (Git Diff)", "Changes (Git Diff)")}
                     </span>
+                    {(showFilesSplitPane || showFileSplitPane) && item.workspaceRoot ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setProjectSearchMode("files")}
+                          aria-label={tk(lang, "Cari file cepat (Ctrl+P)", "Quick Open files (Ctrl+P)")}
+                          className="rounded-md bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          {"Ctrl+P"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setProjectSearchMode("contents")}
+                          aria-label={tk(
+                            lang,
+                            "Cari teks dalam file (Ctrl+Shift+F)",
+                            "Search in files (Ctrl+Shift+F)",
+                          )}
+                          className="rounded-md bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          {"Find"}
+                        </button>
+                      </>
+                    ) : null}
                     {showFileSplitPane && item.workspaceRoot ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDismissedPanelRev(rightPanelRevision);
-                          setShowDiffSplitPane(true);
-                        }}
-                        className="rounded-md bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
-                      >
-                        {"Diff"}
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDismissedPanelRev(rightPanelRevision);
+                            setShowDiffSplitPane(false);
+                            setShowFilesSplitPane(true);
+                          }}
+                          className="rounded-md bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          {"Files"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDismissedPanelRev(rightPanelRevision);
+                            setShowFilesSplitPane(false);
+                            setShowDiffSplitPane(true);
+                          }}
+                          className="rounded-md bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          {"Diff"}
+                        </button>
+                      </>
                     ) : null}
                   </div>
                   <Button
@@ -1829,12 +1931,13 @@ export function KanbanPreviewDrawer({
                     onClick={() => {
                       if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
                       setShowDiffSplitPane(false);
+                      setShowFilesSplitPane(false);
                     }}
                   >
                     <XIcon className="size-3.5" />
                   </Button>
                 </div>
-                <div className="min-h-0 flex-1 overflow-hidden">
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <Suspense
                     fallback={
                       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
@@ -1881,6 +1984,26 @@ export function KanbanPreviewDrawer({
                         selectedFilePending={false}
                         workspaceMutationId={null}
                       />
+                    ) : showFilesSplitPane ? (
+                      <FileBrowserPanel
+                        key={`${environmentId}:${item.workspaceRoot ?? ""}`}
+                        environmentId={environmentId}
+                        cwd={item.workspaceRoot ?? ""}
+                        projectName={item.projectTitle}
+                        selectedPath={activeFileSurface?.relativePath ?? null}
+                        selectedPathRevealId={0}
+                        answersPanelFind
+                        onOpenFile={(relPath, tabMode) =>
+                          useRightPanelStore
+                            .getState()
+                            .openFile(threadRef, relPath, undefined, tabMode)
+                        }
+                        onOpenFilePreview={(relPath) =>
+                          useRightPanelStore.getState().openFile(threadRef, relPath)
+                        }
+                        onRefreshSelectedFile={ignore}
+                        workspaceMutationId={null}
+                      />
                     ) : (
                       <DiffPanel
                         mode="embedded"
@@ -1894,6 +2017,22 @@ export function KanbanPreviewDrawer({
                 </div>
               </div>
             </>
+          ) : null}
+
+          {projectSearchMode && item.workspaceRoot ? (
+            <KanbanProjectSearchOverlay
+              lang={lang}
+              mode={projectSearchMode}
+              onChangeMode={setProjectSearchMode}
+              environmentId={environmentId}
+              cwd={item.workspaceRoot}
+              onOpenFile={(relativePath, lineNumber) => {
+                setShowDiffSplitPane(false);
+                setShowFilesSplitPane(false);
+                useRightPanelStore.getState().openFile(threadRef, relativePath, lineNumber);
+              }}
+              onClose={() => setProjectSearchMode(null)}
+            />
           ) : null}
         </div>
       </div>

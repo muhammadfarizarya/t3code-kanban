@@ -3,10 +3,10 @@ import { useEffect, useState } from "react";
 
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { tk, useKanbanLang } from "./kanbanI18n";
+import { type KanbanLang, tk, useKanbanLang } from "./kanbanI18n";
 
-export const KANBAN_CURRENT_RELEASE = "v0.1.17-kanban.1";
-const REPO = "fingerless-527/t3code-kanban";
+export const KANBAN_CURRENT_RELEASE = "v0.1.18-kanban.1";
+const REPO = "muhammadfarizarya/t3code-kanban";
 const STORAGE_KEY = "t3.kanban.update-check.v1";
 const CHECK_INTERVAL_MS = 24 * 3_600_000;
 
@@ -57,11 +57,12 @@ function saveCachedCheck(value: CachedUpdateCheck): void {
   }
 }
 
-const MAC_UPDATE_CMD =
-  "curl -fsSL https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.sh | bash";
+const UPDATE_CMD =
+  "curl -fsSL https://raw.githubusercontent.com/muhammadfarizarya/t3code-kanban/main/scripts/install-release.sh | bash";
 
-export function KanbanUpdateBadge() {
-  const lang = useKanbanLang();
+export function KanbanUpdateBadge({ langOverride }: { readonly langOverride?: KanbanLang }) {
+  const detectedLang = useKanbanLang();
+  const lang = langOverride ?? detectedLang;
   const [info, setInfo] = useState<CachedUpdateCheck | null>(() => loadCachedCheck());
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -119,14 +120,14 @@ export function KanbanUpdateBadge() {
   }
 
   const handleCopy = () => {
-    void navigator.clipboard?.writeText(MAC_UPDATE_CMD).then(() => {
+    void navigator.clipboard?.writeText(UPDATE_CMD).then(() => {
       setCopied(true);
       toastManager.add({
         type: "success",
         title: tk(
           lang,
-          "已复制更新命令，跑完后按 ⌘R 刷新即可",
-          "Update command copied. Press Cmd+R after running.",
+          "Perintah update disalin. Tekan Ctrl/Cmd+R setelah selesai.",
+          "Update command copied. Press Cmd/Ctrl+R after running.",
         ),
       });
       window.setTimeout(() => setCopied(false), 2000);
@@ -149,7 +150,7 @@ export function KanbanUpdateBadge() {
       >
         <ArrowUpCircleIcon className="size-3.5" />
         <span>
-          {tk(lang, `有新版 ${info.latestTag.replace(/^v/, "")}`, `Update ${info.latestTag}`)}
+          {tk(lang, `Pembaruan ${info.latestTag}`, `Update ${info.latestTag}`)}
         </span>
       </button>
 
@@ -157,11 +158,11 @@ export function KanbanUpdateBadge() {
         <div className="absolute top-9 right-0 z-50 w-80 rounded-xl border border-border/80 bg-popover p-3.5 shadow-xl ring-1 ring-border/30">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">
-              {tk(lang, `发现新版本 ${info.latestTag}`, `New release ${info.latestTag}`)}
+              {tk(lang, `Rilis baru ${info.latestTag}`, `New release ${info.latestTag}`)}
             </span>
             <button
               type="button"
-              aria-label={tk(lang, "忽略此版本提醒", "Dismiss update notice")}
+              aria-label={tk(lang, "Abaikan pengingat versi ini", "Dismiss update notice")}
               onClick={handleDismiss}
               className="rounded-md p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
@@ -177,8 +178,8 @@ export function KanbanUpdateBadge() {
             <Button size="xs" onClick={handleCopy}>
               {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
               {copied
-                ? tk(lang, "已复制命令", "Copied")
-                : tk(lang, "复制一行更新命令", "Copy update cmd")}
+                ? tk(lang, "Disalin", "Copied")
+                : tk(lang, "Salin perintah update", "Copy update cmd")}
             </Button>
             <a
               href={info.htmlUrl}
@@ -186,7 +187,7 @@ export function KanbanUpdateBadge() {
               rel="noreferrer"
               className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground hover:text-foreground"
             >
-              <span>{tk(lang, "查看 Release", "View release")}</span>
+              <span>{tk(lang, "Lihat rilis", "View release")}</span>
               <ExternalLinkIcon className="size-3" />
             </a>
           </div>

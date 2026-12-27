@@ -4,8 +4,8 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatAttachment,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { FileIcon, PaperclipIcon, XIcon } from "lucide-react";
 import { useRef } from "react";
 
@@ -31,6 +31,7 @@ import {
   readComposerImageBytes,
 } from "../chat/composerAttachmentFiles";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
+import { type KanbanLang, tk } from "./kanbanI18n";
 
 export type KanbanStagedAttachment = ComposerImageAttachment | ComposerFileAttachment;
 
@@ -75,6 +76,7 @@ export function extractDropFiles(dataTransfer: DataTransfer): File[] {
 export async function stageKanbanFiles(
   rawFiles: readonly File[],
   existingCount = 0,
+  lang: KanbanLang = "en",
 ): Promise<{
   readonly added: KanbanStagedAttachment[];
   readonly warnings: string[];
@@ -84,13 +86,25 @@ export async function stageKanbanFiles(
   const remainingSlots = Math.max(0, MAX_KANBAN_ATTACHMENTS - existingCount);
 
   if (remainingSlots === 0 && rawFiles.length > 0) {
-    warnings.push(`单次最多附加 ${MAX_KANBAN_ATTACHMENTS} 个图片或文件`);
+    warnings.push(
+      tk(
+        lang,
+        `Maksimal ${MAX_KANBAN_ATTACHMENTS} gambar atau file sekaligus`,
+        `Up to ${MAX_KANBAN_ATTACHMENTS} images or files per message`,
+      ),
+    );
     return { added, warnings };
   }
 
   for (const sourceFile of rawFiles) {
     if (added.length >= remainingSlots) {
-      warnings.push(`已达单次附件上限（${MAX_KANBAN_ATTACHMENTS} 个），多余文件已跳过`);
+      warnings.push(
+        tk(
+          lang,
+          `Batas lampiran tercapai (${MAX_KANBAN_ATTACHMENTS}), file berlebih dilewati`,
+          `Attachment limit reached (${MAX_KANBAN_ATTACHMENTS}), extra files skipped`,
+        ),
+      );
       break;
     }
 
@@ -119,14 +133,24 @@ export async function stageKanbanFiles(
       }
       // If image couldn't be compressed/decoded (e.g. special format), fall through as generic file if within limit
       if (normalized.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
-        warnings.push(`${normalized.name || "图片"} 体积过大，无法附加`);
+        warnings.push(
+          tk(
+            lang,
+            `${normalized.name || "Gambar"} terlalu besar untuk dilampirkan`,
+            `${normalized.name || "Image"} is too large to attach`,
+          ),
+        );
         continue;
       }
     }
 
     if (normalized.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
       warnings.push(
-        `${normalized.name || "文件"} 超过 ${formatFileBytes(PROVIDER_SEND_TURN_MAX_FILE_BYTES)} 限制`,
+        tk(
+          lang,
+          `${normalized.name || "File"} melebihi batas ${formatFileBytes(PROVIDER_SEND_TURN_MAX_FILE_BYTES)}`,
+          `${normalized.name || "File"} exceeds ${formatFileBytes(PROVIDER_SEND_TURN_MAX_FILE_BYTES)} limit`,
+        ),
       );
       continue;
     }
@@ -156,6 +180,7 @@ export function revokeKanbanAttachments(attachments: readonly KanbanStagedAttach
 export async function uploadKanbanAttachmentsForTurn(
   environmentId: EnvironmentId,
   attachments: readonly KanbanStagedAttachment[],
+  lang: KanbanLang = "en",
 ): Promise<KanbanUploadedAttachment[]> {
   if (attachments.length === 0) return [];
 
@@ -171,14 +196,26 @@ export async function uploadKanbanAttachmentsForTurn(
     if (uploaded && uploaded.length === attachments.length) {
       return uploaded;
     }
-    throw new Error("部分图片或文件上传失败，请检查目标机器连接后重试");
+    throw new Error(
+      tk(
+        lang,
+        "Sebagian gambar atau file gagal diunggah. Periksa koneksi host lalu coba lagi.",
+        "Some images or files failed to upload. Check host connection and retry.",
+      ),
+    );
   }
 
   // Fallback for servers without upload capability: inline images as data URLs
   const result: KanbanUploadedAttachment[] = [];
   for (const att of attachments) {
     if (att.type !== "image") {
-      throw new Error(`目标机器暂不支持直接上传非图片文件：${att.name}`);
+      throw new Error(
+        tk(
+          lang,
+          `Host tujuan belum mendukung unggah file non-gambar: ${att.name}`,
+          `Target host does not support uploading non-image files yet: ${att.name}`,
+        ),
+      );
     }
     result.push({
       type: "image",
@@ -220,7 +257,7 @@ export function attachStagedFilesToDraft(
 }
 
 /**
- * Session-scoped attachment store for queued manual kanban todos ("+ 记一条"),
+ * Session-scoped attachment store for queued manual kanban todos ("New task"),
  * so pasted screenshots/files travel into the new T3 thread when launched or dragged.
  */
 const queuedTodoAttachments = new Map<string, KanbanStagedAttachment[]>();
@@ -255,12 +292,14 @@ export function deleteQueuedTodoAttachments(todoId: string): void {
 }
 
 interface KanbanAttachmentTrayProps {
+  readonly lang?: KanbanLang;
   readonly attachments: readonly KanbanStagedAttachment[];
   readonly onRemove: (id: string) => void;
   readonly compact?: boolean;
 }
 
 export function KanbanAttachmentTray({
+  lang = "en",
   attachments,
   onRemove,
   compact = false,
@@ -282,7 +321,7 @@ export function KanbanAttachmentTray({
             <img src={att.previewUrl} alt={att.name} className="size-full object-cover" />
             <button
               type="button"
-              aria-label={`移除 ${att.name}`}
+              aria-label={tk(lang, `Hapus ${att.name}`, `Remove ${att.name}`)}
               onClick={() => onRemove(att.id)}
               className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full bg-background/85 text-foreground shadow-xs hover:bg-destructive hover:text-destructive-foreground"
             >
@@ -299,7 +338,7 @@ export function KanbanAttachmentTray({
             <span className="shrink-0 text-muted-foreground">{formatFileBytes(att.sizeBytes)}</span>
             <button
               type="button"
-              aria-label={`移除 ${att.name}`}
+              aria-label={tk(lang, `Hapus ${att.name}`, `Remove ${att.name}`)}
               onClick={() => onRemove(att.id)}
               className="ml-0.5 shrink-0 rounded-full p-0.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
             >
@@ -313,17 +352,20 @@ export function KanbanAttachmentTray({
 }
 
 interface KanbanAttachButtonProps {
+  readonly lang?: KanbanLang;
   readonly onFilesSelected: (files: File[]) => void;
   readonly disabled?: boolean;
   readonly label?: string;
 }
 
 export function KanbanAttachButton({
+  lang = "en",
   onFilesSelected,
   disabled = false,
-  label = "图片/文件",
+  label,
 }: KanbanAttachButtonProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const resolvedLabel = label === undefined ? tk(lang, "File", "Files") : label;
 
   return (
     <>
@@ -343,12 +385,12 @@ export function KanbanAttachButton({
       <button
         type="button"
         disabled={disabled}
-        aria-label="添加图片或文件"
+        aria-label={tk(lang, "Tambah gambar atau file", "Add images or files")}
         onClick={() => inputRef.current?.click()}
         className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
       >
         <PaperclipIcon className="size-3.5" />
-        {label ? <span>{label}</span> : null}
+        {resolvedLabel ? <span>{resolvedLabel}</span> : null}
       </button>
     </>
   );

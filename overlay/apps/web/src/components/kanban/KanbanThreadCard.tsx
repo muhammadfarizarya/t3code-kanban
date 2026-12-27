@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy, shadcn/no-arbitrary-values -- personal Chinese kanban fork */
+/* oxlint-disable shadcn/no-arbitrary-values -- compact card typography and hairline shadow */
 import { type DragEvent, useEffect, useState } from "react";
 import {
   ArrowUpRightIcon,
@@ -14,9 +14,9 @@ import {
 
 import { cn } from "~/lib/utils";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { tk, useKanbanLang } from "./kanbanI18n";
+import { type KanbanLang, tk } from "./kanbanI18n";
 import type { KanbanCollection } from "./kanbanStorage";
-import { type EnrichedThread, extractCardSnippet, formatAge } from "./kanbanTypes";
+import { type EnrichedThread, extractCardSnippet, formatAge, formatModelTag } from "./kanbanTypes";
 
 function formatElapsedCompact(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
@@ -28,8 +28,13 @@ function formatElapsedCompact(seconds: number): string {
   return `${secs}s`;
 }
 
-function LiveElapsedBadge({ startedAtIso }: { readonly startedAtIso: string }) {
-  const lang = useKanbanLang();
+function LiveElapsedBadge({
+  startedAtIso,
+  lang,
+}: {
+  readonly startedAtIso: string;
+  readonly lang: KanbanLang;
+}) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks live elapsed run duration once per second while card is actively running
@@ -51,14 +56,18 @@ function LiveElapsedBadge({ startedAtIso }: { readonly startedAtIso: string }) {
       )}
       aria-label={
         isLong
-          ? tk(lang, "已运行超过 10 分钟，建议点开确认是否卡住", "Running >10m, check if stalled")
+          ? tk(
+              lang,
+              "Berjalan >10m, periksa apakah tersendat",
+              "Running >10m, check if stalled",
+            )
           : undefined
       }
     >
       {isLong
         ? tk(
             lang,
-            `耗时 ${formatElapsedCompact(elapsedSec)}`,
+            `Lambat ${formatElapsedCompact(elapsedSec)}`,
             `Slow ${formatElapsedCompact(elapsedSec)}`,
           )
         : formatElapsedCompact(elapsedSec)}
@@ -67,6 +76,7 @@ function LiveElapsedBadge({ startedAtIso }: { readonly startedAtIso: string }) {
 }
 
 export interface KanbanThreadCardProps {
+  readonly lang: KanbanLang;
   readonly item: EnrichedThread;
   readonly isSelected: boolean;
   readonly isEditing: boolean;
@@ -87,6 +97,7 @@ export interface KanbanThreadCardProps {
 }
 
 export function KanbanThreadCard({
+  lang,
   item,
   isSelected,
   isEditing,
@@ -105,9 +116,9 @@ export function KanbanThreadCard({
   onCloseTagMenu,
   onToggleCollection,
 }: KanbanThreadCardProps) {
-  const lang = useKanbanLang();
   const linkedCols = collections.filter((c) => c.threadKeys.includes(item.key));
   const modelName = item.thread.modelSelection?.model ?? "";
+  const modelTag = formatModelTag(modelName);
   const runStartedAt =
     item.thread.runtime?.activityStartedAt ??
     item.thread.latestRun?.startedAt ??
@@ -118,7 +129,7 @@ export function KanbanThreadCard({
     !item.isError &&
     !item.needsInput &&
     (item.isUnseenDone || item.isNeverVisitedDone);
-  const snippet = extractCardSnippet(item);
+  const snippet = extractCardSnippet(item, lang);
   const nonDefaultBranch =
     item.thread.branch && item.thread.branch !== "main" && item.thread.branch !== "master"
       ? item.thread.branch
@@ -161,37 +172,37 @@ export function KanbanThreadCard({
       >
         <button
           type="button"
-          aria-label="进入完整对话"
+          aria-label={tk(lang, "Buka tampilan penuh", "Open full thread")}
           onClick={() => onOpenFull(item)}
           className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-muted"
         >
           <ArrowUpRightIcon className="size-3" />
-          {tk(lang, "进入", "Open")}
+          {tk(lang, "Buka", "Open")}
         </button>
         {item.column !== "archived" ? (
           <button
             type="button"
-            aria-label={tk(lang, "验收归档", "Archive")}
+            aria-label={tk(lang, "Arsipkan", "Archive")}
             onClick={() => onSettle(item)}
             className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-success hover:bg-muted"
           >
             <CheckIcon className="size-3" />
-            {tk(lang, "归档", "Archive")}
+            {tk(lang, "Arsip", "Archive")}
           </button>
         ) : (
           <button
             type="button"
-            aria-label={tk(lang, "恢复到待验收", "Restore")}
+            aria-label={tk(lang, "Pulihkan ke Perlu Ditinjau", "Restore to Needs Review")}
             onClick={() => onUnsettle(item)}
             className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-foreground hover:bg-muted"
           >
             <RotateCcwIcon className="size-3" />
-            {tk(lang, "恢复", "Restore")}
+            {tk(lang, "Pulihkan", "Restore")}
           </button>
         )}
         <button
           type="button"
-          aria-label="重命名对话"
+          aria-label={tk(lang, "Ubah nama thread", "Rename thread")}
           onClick={() => onStartRename(item.key)}
           className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
         >
@@ -199,7 +210,11 @@ export function KanbanThreadCard({
         </button>
         <button
           type="button"
-          aria-label={item.thread.pinnedAt ? "取消置顶" : "置顶"}
+          aria-label={
+            item.thread.pinnedAt
+              ? tk(lang, "Lepas sematan", "Unpin")
+              : tk(lang, "Sematkan", "Pin")
+          }
           onClick={() => onTogglePin(item)}
           className={cn(
             "rounded-md p-1 hover:bg-muted",
@@ -211,7 +226,7 @@ export function KanbanThreadCard({
         {collections.length > 0 ? (
           <button
             type="button"
-            aria-label="加入专题合集"
+            aria-label={tk(lang, "Tambahkan ke grup", "Add to tag group")}
             onClick={() => onToggleTagMenu(item.key)}
             className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
@@ -246,7 +261,7 @@ export function KanbanThreadCard({
           })}
           <button
             type="button"
-            aria-label="关闭专题选择"
+            aria-label={tk(lang, "Tutup menu grup", "Close tag menu")}
             onClick={onCloseTagMenu}
             className="ml-auto text-2xs text-muted-foreground hover:text-foreground"
           >
@@ -259,7 +274,7 @@ export function KanbanThreadCard({
         <input
           autoFocus
           dir="auto"
-          aria-label="编辑对话名称"
+          aria-label={tk(lang, "Edit judul thread", "Edit thread title")}
           defaultValue={item.thread.title}
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
@@ -285,7 +300,7 @@ export function KanbanThreadCard({
           ) : hasGreenDoneCheck ? (
             <CircleCheckIcon className="mr-1.5 inline-block size-3.5 align-[-2px] text-success" />
           ) : null}
-          {item.thread.title || "(无标题)"}
+          {item.thread.title || tk(lang, "(Tanpa judul)", "(Untitled)")}
         </div>
       )}
 
@@ -338,23 +353,25 @@ export function KanbanThreadCard({
           />
           <span className="truncate">{item.projectTitle}</span>
           <span className="shrink-0 opacity-60">· {item.shortHost}</span>
-          <span className="shrink-0 opacity-60">· {formatAge(item.ageHours)}</span>
+          <span className="shrink-0 opacity-60">· {formatAge(item.ageHours, lang)}</span>
         </span>
         <span className="flex shrink-0 items-center gap-1">
           {item.isWorking && runStartedAt ? (
-            <LiveElapsedBadge startedAtIso={runStartedAt} />
+            <LiveElapsedBadge startedAtIso={runStartedAt} lang={lang} />
           ) : item.isError ? (
             <span className="rounded-md bg-destructive/12 px-1.5 py-0.5 font-medium text-destructive">
-              {tk(lang, "中断", "Failed")}
+              {tk(lang, "Gagal", "Failed")}
             </span>
           ) : item.needsInput ? (
             <span className="rounded-md bg-warning/12 px-1.5 py-0.5 font-medium text-warning">
-              {tk(lang, "待确认", "Input")}
+              {tk(lang, "Input", "Input")}
             </span>
           ) : hasGreenDoneCheck ? (
             <span className="inline-flex items-center gap-0.5 rounded-md bg-success/12 px-1.5 py-0.5 font-medium text-success">
               <CircleCheckIcon className="size-2.5" />
-              {item.isUnseenDone ? tk(lang, "新完成", "Done") : tk(lang, "未查看", "Unread")}
+              {item.isUnseenDone
+                ? tk(lang, "Selesai", "Done")
+                : tk(lang, "Belum dibaca", "Unread")}
             </span>
           ) : null}
           {item.openPrCount > 0 ? (
@@ -366,9 +383,9 @@ export function KanbanThreadCard({
           {item.thread.pinnedAt !== null ? (
             <PinIcon className="size-2.5 text-muted-foreground/80" />
           ) : null}
-          {modelName ? (
+          {modelTag ? (
             <span className="hidden rounded bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 xl:inline">
-              {modelName.replace("gemini-4-", "g4-").replace("gpt-6.2-", "6.2-")}
+              {modelTag}
             </span>
           ) : null}
         </span>

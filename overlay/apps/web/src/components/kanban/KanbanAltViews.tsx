@@ -1,14 +1,15 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal Chinese kanban fork */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { PencilIcon, PlusIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-import { tk, useKanbanLang } from "./kanbanI18n";
+import { type KanbanLang, tk } from "./kanbanI18n";
 import { type EnrichedThread, type ProjectSummaryEntry, formatAge } from "./kanbanTypes";
 
 export interface KanbanProjectsViewProps {
+  readonly lang: KanbanLang;
   readonly projectSummaries: readonly ProjectSummaryEntry[];
   readonly previewKey: string | null;
   readonly editingThreadKey: string | null;
@@ -21,6 +22,7 @@ export interface KanbanProjectsViewProps {
 }
 
 export function KanbanProjectsView({
+  lang,
   projectSummaries,
   previewKey,
   editingThreadKey,
@@ -31,7 +33,6 @@ export function KanbanProjectsView({
   onCommitRename,
   onCancelRename,
 }: KanbanProjectsViewProps) {
-  const lang = useKanbanLang();
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
@@ -63,14 +64,14 @@ export function KanbanProjectsView({
                   onClick={() => onNewThread(scopeProjectRef(proj.environmentId, proj.projectId))}
                 >
                   <PlusIcon className="size-3" />
-                  {tk(lang, "新对话", "New thread")}
+                  {tk(lang, "Thread baru", "New thread")}
                 </Button>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
                 {runCnt > 0 ? (
                   <span className="rounded-full bg-info/15 px-2 py-0.5 font-medium text-info">
-                    {tk(lang, `运行中 ${runCnt}`, `Running ${runCnt}`)}
+                    {tk(lang, `Berjalan ${runCnt}`, `Running ${runCnt}`)}
                   </span>
                 ) : null}
                 {prCnt > 0 ? (
@@ -80,11 +81,11 @@ export function KanbanProjectsView({
                 ) : null}
                 {errCnt > 0 ? (
                   <span className="rounded-full bg-destructive/15 px-2 py-0.5 font-medium text-destructive">
-                    {tk(lang, `待处理 ${errCnt}`, `Attention ${errCnt}`)}
+                    {tk(lang, `Perhatian ${errCnt}`, `Attention ${errCnt}`)}
                   </span>
                 ) : null}
                 <span>
-                  {tk(lang, `活跃 ${proj.items.length} 条`, `${proj.items.length} active`)}
+                  {tk(lang, `${proj.items.length} aktif`, `${proj.items.length} active`)}
                 </span>
               </div>
 
@@ -109,7 +110,7 @@ export function KanbanProjectsView({
                         <input
                           autoFocus
                           dir="auto"
-                          aria-label="编辑对话名称"
+                          aria-label={tk(lang, "Edit judul thread", "Edit thread title")}
                           defaultValue={item.thread.title}
                           onClick={(e) => e.stopPropagation()}
                           onDoubleClick={(e) => e.stopPropagation()}
@@ -144,7 +145,7 @@ export function KanbanProjectsView({
                         {!isEditingRow ? (
                           <button
                             type="button"
-                            aria-label="重命名对话"
+                            aria-label={tk(lang, "Ubah nama thread", "Rename thread")}
                             onClick={() => onStartRename(item.key)}
                             className="hidden rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground group-hover/proj-row:inline-flex"
                           >
@@ -152,7 +153,7 @@ export function KanbanProjectsView({
                           </button>
                         ) : null}
                         <span className="text-2xs text-muted-foreground">
-                          {formatAge(item.ageHours)}
+                          {formatAge(item.ageHours, lang)}
                         </span>
                       </span>
                     </div>
@@ -168,6 +169,7 @@ export function KanbanProjectsView({
 }
 
 export interface KanbanListViewProps {
+  readonly lang: KanbanLang;
   readonly items: readonly EnrichedThread[];
   readonly stale3dCandidates: readonly EnrichedThread[];
   readonly selectedKeys: ReadonlySet<string>;
@@ -185,6 +187,7 @@ export interface KanbanListViewProps {
 }
 
 export function KanbanListView({
+  lang,
   items,
   stale3dCandidates,
   selectedKeys,
@@ -200,7 +203,6 @@ export function KanbanListView({
   onCancelRename,
   onSettle,
 }: KanbanListViewProps) {
-  const lang = useKanbanLang();
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
@@ -208,7 +210,7 @@ export function KanbanListView({
           <span className="text-muted-foreground">
             {tk(
               lang,
-              `活跃 ${items.length} 条 · 已勾选 ${selectedKeys.size} 条`,
+              `${items.length} aktif · ${selectedKeys.size} dipilih`,
               `${items.length} active · ${selectedKeys.size} selected`,
             )}
           </span>
@@ -216,12 +218,12 @@ export function KanbanListView({
             <Button size="xs" variant="outline" onClick={onSelectStale3d}>
               {tk(
                 lang,
-                `勾选 >3天 (${stale3dCandidates.length})`,
+                `Pilih >3h (${stale3dCandidates.length})`,
                 `Select >3d (${stale3dCandidates.length})`,
               )}
             </Button>
             <Button size="xs" disabled={selectedKeys.size === 0} onClick={onBatchSettle}>
-              {tk(lang, "批量归档", "Archive selected")}
+              {tk(lang, "Arsipkan pilihan", "Archive selected")}
             </Button>
           </div>
         </div>
@@ -253,7 +255,7 @@ export function KanbanListView({
                   <input
                     autoFocus
                     dir="auto"
-                    aria-label="编辑对话名称"
+                    aria-label={tk(lang, "Edit judul thread", "Edit thread title")}
                     defaultValue={item.thread.title}
                     onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
@@ -281,11 +283,13 @@ export function KanbanListView({
                   />
                   {`${item.projectTitle} · ${item.shortHost}`}
                 </span>
-                <span className="text-right text-muted-foreground">{formatAge(item.ageHours)}</span>
+                <span className="text-right text-muted-foreground">
+                  {formatAge(item.ageHours, lang)}
+                </span>
                 <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    aria-label="重命名对话"
+                    aria-label={tk(lang, "Ubah nama thread", "Rename thread")}
                     onClick={() => onStartRename(item.key)}
                     className="rounded border border-border p-1 text-muted-foreground hover:text-foreground"
                   >
@@ -296,7 +300,7 @@ export function KanbanListView({
                     onClick={() => onSettle(item)}
                     className="rounded border border-border px-2 py-0.5 text-2xs hover:border-success hover:text-success"
                   >
-                    {tk(lang, "归档", "Archive")}
+                    {tk(lang, "Arsip", "Archive")}
                   </button>
                 </div>
               </div>

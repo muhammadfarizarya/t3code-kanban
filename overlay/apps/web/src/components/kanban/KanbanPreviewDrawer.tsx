@@ -21,17 +21,15 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { shouldShowLoadEarlierControl } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import type {
-  AssetResource,
-  EnvironmentId,
-  ModelSelection,
-  OrchestrationV2ThreadProjection,
   ProviderApprovalDecision,
   ProviderInteractionMode,
-  RunId,
   RuntimeMode,
-  RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerPolicy";
 import * as Option from "effect/Option";
 import {
   AlertTriangleIcon,
@@ -106,7 +104,7 @@ import {
   stageKanbanFiles,
   uploadKanbanAttachmentsForTurn,
 } from "./kanbanAttachments";
-import { tk, useKanbanLang } from "./kanbanI18n";
+import { type KanbanLang, tk } from "./kanbanI18n";
 import { KanbanModelPicker } from "./KanbanModelPicker";
 import { KanbanVoiceButton } from "./KanbanVoiceButton";
 
@@ -143,6 +141,7 @@ export interface PreviewThreadItem {
 }
 
 interface KanbanPreviewDrawerProps {
+  readonly lang: KanbanLang;
   readonly item: PreviewThreadItem;
   readonly remainingConfirmCount?: number;
   readonly onPrev?: () => void;
@@ -331,6 +330,7 @@ function KanbanNativeTimeline({
 }
 
 export function KanbanPreviewDrawer({
+  lang,
   item,
   remainingConfirmCount = 0,
   onPrev,
@@ -344,7 +344,6 @@ export function KanbanPreviewDrawer({
   onTogglePin,
   onRename,
 }: KanbanPreviewDrawerProps) {
-  const lang = useKanbanLang();
   const { environmentId, id: threadId } = item.thread;
   const threadRef = scopeThreadRef(environmentId, threadId);
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
@@ -512,7 +511,11 @@ export function KanbanPreviewDrawer({
 
   const addReplyFiles = async (rawFiles: readonly File[]) => {
     if (rawFiles.length === 0) return;
-    const { added, warnings } = await stageKanbanFiles(rawFiles, attachmentsRef.current.length);
+    const { added, warnings } = await stageKanbanFiles(
+      rawFiles,
+      attachmentsRef.current.length,
+      lang,
+    );
     for (const warning of warnings) {
       toastManager.add({ type: "error", title: warning });
     }
@@ -595,8 +598,11 @@ export function KanbanPreviewDrawer({
         const err = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: "审批操作失败",
-          description: err instanceof Error ? err.message : "请稍后重试",
+          title: tk(lang, "Persetujuan gagal", "Approval failed"),
+          description:
+            err instanceof Error
+              ? err.message
+              : tk(lang, "Silakan coba lagi", "Please try again"),
         });
       }
     } finally {
@@ -610,7 +616,13 @@ export function KanbanPreviewDrawer({
     if (!text && staged.length === 0) return;
 
     const messageId = newMessageId();
-    const effectiveText = text || "请查看附上的图片或文件。";
+    const effectiveText =
+      text ||
+      tk(
+        lang,
+        "Silakan periksa gambar atau file terlampir.",
+        "Please review the attached image or file.",
+      );
     const nowIso = new Date().toISOString();
 
     setReplyText("");
@@ -647,7 +659,11 @@ export function KanbanPreviewDrawer({
     }
 
     try {
-      const uploadedAttachments = await uploadKanbanAttachmentsForTurn(environmentId, staged);
+      const uploadedAttachments = await uploadKanbanAttachmentsForTurn(
+        environmentId,
+        staged,
+        lang,
+      );
       const result = await startThreadTurn({
         environmentId,
         input: {
@@ -678,8 +694,11 @@ export function KanbanPreviewDrawer({
         const err = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: "发送失败",
-          description: err instanceof Error ? err.message : "请稍后重试",
+          title: tk(lang, "Gagal mengirim", "Send failed"),
+          description:
+            err instanceof Error
+              ? err.message
+              : tk(lang, "Silakan coba lagi", "Please try again"),
         });
       } else {
         for (const att of staged) {
@@ -695,13 +714,17 @@ export function KanbanPreviewDrawer({
         setReplyAttachments((curr) => {
           const next = [...staged, ...curr];
           attachmentsRef.current = next;
+          setModalAttachmentDraft(item.key, next);
           return next;
         });
       }
       toastManager.add({
         type: "error",
-        title: "附件上传或发送失败",
-        description: err instanceof Error ? err.message : "请稍后重试",
+        title: tk(lang, "Gagal unggah atau kirim", "Upload or send failed"),
+        description:
+          err instanceof Error
+            ? err.message
+            : tk(lang, "Silakan coba lagi", "Please try again"),
       });
     } finally {
       if (staged.length > 0) {
@@ -835,7 +858,14 @@ export function KanbanPreviewDrawer({
     if (!activeUserInput || activeUserInput.requestId !== requestId) return;
     const built = buildPendingUserInputAnswers(activeUserInput.questions, answersMap);
     if (!built) {
-      toastManager.add({ type: "error", title: "请先完成当前问题选择或输入答案" });
+      toastManager.add({
+        type: "error",
+        title: tk(
+          lang,
+          "Lengkapi pilihan atau ketik jawaban terlebih dahulu",
+          "Please select an option or enter an answer first",
+        ),
+      });
       return;
     }
     setRespondingUserInputIds((prev) => (prev.includes(requestId) ? prev : [...prev, requestId]));
@@ -852,8 +882,11 @@ export function KanbanPreviewDrawer({
         const err = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: "提交回答失败",
-          description: err instanceof Error ? err.message : "请稍后重试",
+          title: tk(lang, "Gagal mengirim jawaban", "Failed to submit answer"),
+          description:
+            err instanceof Error
+              ? err.message
+              : tk(lang, "Silakan coba lagi", "Please try again"),
         });
       }
     } finally {
@@ -949,7 +982,7 @@ export function KanbanPreviewDrawer({
             attachments: [],
           },
           ...(selectedModel ? { modelSelection: selectedModel } : {}),
-          runtimeMode: item.thread.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+          runtimeMode,
           interactionMode: "default",
           dispatchMode: "auto",
         },
@@ -958,8 +991,11 @@ export function KanbanPreviewDrawer({
         const err = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
-          title: "执行方案失败",
-          description: err instanceof Error ? err.message : "请稍后重试",
+          title: tk(lang, "Gagal menjalankan rencana", "Failed to execute plan"),
+          description:
+            err instanceof Error
+              ? err.message
+              : tk(lang, "Silakan coba lagi", "Please try again"),
         });
       } else {
         setScrollTrigger((n) => n + 1);
@@ -973,7 +1009,7 @@ export function KanbanPreviewDrawer({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={item.thread.title || "线程预览"}
+      aria-label={item.thread.title || tk(lang, "Pratinjau thread", "Thread preview")}
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-3 backdrop-blur-md sm:p-6"
     >
@@ -997,7 +1033,7 @@ export function KanbanPreviewDrawer({
                 <input
                   autoFocus
                   dir="auto"
-                  aria-label="编辑对话名称"
+                  aria-label={tk(lang, "Edit judul thread", "Edit thread title")}
                   defaultValue={item.thread.title}
                   onFocus={(e) => e.currentTarget.select()}
                   onBlur={(e) => commitTitleEdit(e.currentTarget.value)}
@@ -1019,11 +1055,11 @@ export function KanbanPreviewDrawer({
                     onDoubleClick={startTitleEdit}
                     className="min-w-0 cursor-text select-text truncate text-sm font-semibold tracking-tight text-foreground"
                   >
-                    {item.thread.title || "(无标题)"}
+                    {item.thread.title || tk(lang, "(Tanpa judul)", "(Untitled)")}
                   </h2>
                   <button
                     type="button"
-                    aria-label="重命名对话"
+                    aria-label={tk(lang, "Ubah nama thread", "Rename thread")}
                     onClick={startTitleEdit}
                     className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground/50 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover/modal-title:opacity-100 focus-visible:opacity-100"
                   >
@@ -1041,7 +1077,7 @@ export function KanbanPreviewDrawer({
                 <span className="mr-1 hidden rounded-md bg-success/12 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-success md:inline-block">
                   {tk(
                     lang,
-                    `待确认 ${remainingConfirmCount}`,
+                    `${remainingConfirmCount} perlu ditinjau`,
                     `${remainingConfirmCount} to review`,
                   )}
                 </span>
@@ -1050,7 +1086,7 @@ export function KanbanPreviewDrawer({
                 <Button
                   size="xs"
                   variant={showDiffSplitPane && !showFileSplitPane ? "secondary" : "ghost"}
-                  aria-label={tk(lang, "查看代码改动 Diff", "Toggle Git Diff pane")}
+                  aria-label={tk(lang, "Tampilkan/sembunyikan Git Diff", "Toggle Git Diff pane")}
                   onClick={() => {
                     if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
                     setShowDiffSplitPane((v) => !v);
@@ -1066,36 +1102,38 @@ export function KanbanPreviewDrawer({
                   variant="ghost"
                   aria-label={tk(
                     lang,
-                    "标为已看并跳下一条 (⌘⇧D)",
+                    "Tandai dibaca & lanjut (Cmd/Ctrl+Shift+D)",
                     "Mark viewed & next (Cmd+Shift+D)",
                   )}
                   onClick={onMarkViewedAndNext}
                 >
                   <EyeIcon className="size-3.5" />
-                  {tk(lang, "已看下一条", "Viewed")}
+                  {tk(lang, "Lanjut", "Viewed")}
                 </Button>
               ) : null}
               {item.column !== "archived" ? (
                 <Button
                   size="xs"
                   variant="ghost"
-                  aria-label={tk(lang, "验收归档 (⌘⇧A)", "Archive (Cmd+Shift+A)")}
+                  aria-label={tk(lang, "Arsipkan (Cmd/Ctrl+Shift+A)", "Archive (Cmd+Shift+A)")}
                   onClick={onSettle}
                 >
                   <CheckIcon className="size-3.5" />
-                  {tk(lang, "归档", "Archive")}
+                  {tk(lang, "Arsip", "Archive")}
                 </Button>
               ) : (
                 <Button size="xs" variant="ghost" onClick={onUnsettle}>
                   <RotateCcwIcon className="size-3.5" />
-                  {tk(lang, "恢复", "Restore")}
+                  {tk(lang, "Pulihkan", "Restore")}
                 </Button>
               )}
               <Button
                 size="icon-xs"
                 variant={item.thread.pinnedAt ? "secondary" : "ghost"}
                 aria-label={
-                  item.thread.pinnedAt ? tk(lang, "取消置顶", "Unpin") : tk(lang, "置顶", "Pin")
+                  item.thread.pinnedAt
+                    ? tk(lang, "Lepas sematan", "Unpin")
+                    : tk(lang, "Sematkan", "Pin")
                 }
                 onClick={onTogglePin}
               >
@@ -1103,14 +1141,14 @@ export function KanbanPreviewDrawer({
               </Button>
               <Button size="xs" variant="outline" onClick={onOpenFull}>
                 <ArrowUpRightIcon className="size-3.5" />
-                {tk(lang, "进主窗口", "Full view")}
+                {tk(lang, "Tampilan penuh", "Full view")}
               </Button>
               <span className="mx-1 h-4 w-px bg-border/60" />
               {onPrev ? (
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={tk(lang, "上一条 (Alt+←)", "Previous (Alt+←)")}
+                  aria-label={tk(lang, "Sebelumnya (Alt+←)", "Previous (Alt+←)")}
                   onClick={onPrev}
                 >
                   <ChevronLeftIcon className="size-4" />
@@ -1120,7 +1158,7 @@ export function KanbanPreviewDrawer({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={tk(lang, "下一条 (Alt+→)", "Next (Alt+→)")}
+                  aria-label={tk(lang, "Berikutnya (Alt+→)", "Next (Alt+→)")}
                   onClick={onNext}
                 >
                   <ChevronRightIcon className="size-4" />
@@ -1129,7 +1167,7 @@ export function KanbanPreviewDrawer({
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label={tk(lang, "关闭浮层 (Esc)", "Close modal (Esc)")}
+                aria-label={tk(lang, "Tutup modal (Esc)", "Close modal (Esc)")}
                 onClick={onClose}
               >
                 <XIcon className="size-4" />
@@ -1145,18 +1183,23 @@ export function KanbanPreviewDrawer({
               {item.needsInput ? (
                 <span className="inline-flex items-center gap-1 rounded-md bg-warning/12 px-2 py-0.5 font-medium text-warning">
                   <AlertTriangleIcon className="size-3" />
-                  {"等待确认"}
+                  {tk(lang, "Menunggu input", "Waiting for input")}
                 </span>
               ) : null}
               {item.isError ? (
                 <span className="inline-flex items-center gap-1 rounded-md bg-destructive/12 px-2 py-0.5 font-medium text-destructive">
                   <AlertTriangleIcon className="size-3" />
-                  {item.thread.runtime?.lastError || "上次运行异常中断"}
+                  {item.thread.runtime?.lastError ||
+                    tk(lang, "Berhenti karena error", "Previous run failed")}
                 </span>
               ) : null}
               {item.thread.goal?.objective ? (
                 <span className="rounded-md bg-muted/55 px-2 py-0.5 text-muted-foreground">
-                  {`目标：${item.thread.goal.objective}`}
+                  {tk(
+                    lang,
+                    `Target: ${item.thread.goal.objective}`,
+                    `Goal: ${item.thread.goal.objective}`,
+                  )}
                 </span>
               ) : null}
               {item.thread.pullRequests.map((pr) => (
@@ -1186,14 +1229,24 @@ export function KanbanPreviewDrawer({
             >
               {loadError ? (
                 <div className="mx-5 mt-4 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
-                  {`加载对话失败：${loadError}`}
+                  {tk(
+                    lang,
+                    `Gagal memuat percakapan: ${loadError}`,
+                    `Failed to load thread: ${loadError}`,
+                  )}
                 </div>
               ) : null}
 
               {isLoading ? (
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
                   <Loader2Icon className="size-5 animate-spin text-primary" />
-                  <span>{`正在从 ${item.shortHost} 加载原生对话…`}</span>
+                  <span>
+                    {tk(
+                      lang,
+                      `Memuat percakapan dari ${item.shortHost}…`,
+                      `Loading thread from ${item.shortHost}…`,
+                    )}
+                  </span>
                 </div>
               ) : projection ? (
                 <KanbanNativeTimeline
@@ -1213,7 +1266,7 @@ export function KanbanPreviewDrawer({
                 />
               ) : (
                 <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground/75">
-                  <span>{"暂无对话记录"}</span>
+                  <span>{tk(lang, "Belum ada pesan", "No messages yet")}</span>
                 </div>
               )}
             </div>
@@ -1258,7 +1311,11 @@ export function KanbanPreviewDrawer({
                     activeUserInputProgress.activeQuestion?.multiSelect) ? (
                     <div className="flex items-center justify-between px-1 text-2xs text-muted-foreground">
                       <span>
-                        {`问题 ${activeUserInputProgress.questionIndex + 1} / ${activeUserInput.questions.length}`}
+                        {tk(
+                          lang,
+                          `Pertanyaan ${activeUserInputProgress.questionIndex + 1} / ${activeUserInput.questions.length}`,
+                          `Question ${activeUserInputProgress.questionIndex + 1} / ${activeUserInput.questions.length}`,
+                        )}
                       </span>
                       <div className="flex items-center gap-1.5">
                         {activeUserInputIndex > 0 ? (
@@ -1272,7 +1329,7 @@ export function KanbanPreviewDrawer({
                               }))
                             }
                           >
-                            {"上一题"}
+                            {tk(lang, "Sebelumnya", "Previous")}
                           </Button>
                         ) : null}
                         <Button
@@ -1280,7 +1337,9 @@ export function KanbanPreviewDrawer({
                           disabled={respondingUserInputIds.includes(activeUserInput.requestId)}
                           onClick={handleAdvanceUserInput}
                         >
-                          {activeUserInputProgress.isLastQuestion ? "提交回答" : "下一题"}
+                          {activeUserInputProgress.isLastQuestion
+                            ? tk(lang, "Kirim jawaban", "Submit")
+                            : tk(lang, "Lanjut", "Next")}
                         </Button>
                       </div>
                     </div>
@@ -1293,7 +1352,11 @@ export function KanbanPreviewDrawer({
                   <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
                     <ListChecksIcon className="size-4 shrink-0 text-primary" />
                     <span className="truncate">
-                      {"方案已就绪，确认后将切回执行模式并按计划落地"}
+                      {tk(
+                        lang,
+                        "Rencana siap — setujui untuk beralih ke mode eksekusi",
+                        "Plan ready — approve to switch to execution mode",
+                      )}
                     </span>
                   </div>
                   <Button
@@ -1302,7 +1365,9 @@ export function KanbanPreviewDrawer({
                     onClick={() => void handleImplementProposedPlan()}
                   >
                     <PlayIcon className="size-3" />
-                    {implementingPlan ? "启动中…" : "批准并执行"}
+                    {implementingPlan
+                      ? tk(lang, "Memulai…", "Starting…")
+                      : tk(lang, "Setujui & jalankan", "Approve & run")}
                   </Button>
                 </div>
               ) : null}
@@ -1312,7 +1377,11 @@ export function KanbanPreviewDrawer({
                   <div className="flex items-center justify-between text-2xs font-medium text-muted-foreground">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="size-1.5 rounded-full bg-info" />
-                      {`排队待发 · ${queuedRuns.length} 条`}
+                      {tk(
+                        lang,
+                        `Antrean pesan · ${queuedRuns.length}`,
+                        `Queued · ${queuedRuns.length}`,
+                      )}
                     </span>
                   </div>
                   <div className="flex flex-col gap-1">
@@ -1330,24 +1399,28 @@ export function KanbanPreviewDrawer({
                           <span className="min-w-0 flex-1 truncate text-foreground">
                             {entry.text ||
                               (entry.attachments.length > 0
-                                ? `[${entry.attachments.length} 个附件]`
-                                : "(待发消息)")}
+                                ? tk(
+                                    lang,
+                                    `[${entry.attachments.length} lampiran]`,
+                                    `[${entry.attachments.length} attachments]`,
+                                  )
+                                : tk(lang, "(Pesan antrean)", "(Queued message)"))}
                           </span>
                           <div className="flex shrink-0 items-center gap-1">
                             {canPromote ? (
                               <button
                                 type="button"
-                                aria-label="立刻插队发送"
+                                aria-label={tk(lang, "Kirim sekarang", "Send now")}
                                 onClick={() => void handlePromoteQueued(entry.run.id)}
                                 className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-muted"
                               >
                                 <ArrowUpIcon className="size-3" />
-                                {"立刻发"}
+                                {tk(lang, "Kirim", "Send now")}
                               </button>
                             ) : null}
                             <button
                               type="button"
-                              aria-label="取消排队消息"
+                              aria-label={tk(lang, "Batalkan pesan antrean", "Cancel queued message")}
                               onClick={() => void handleCancelQueued(entry.run.id)}
                               className="rounded-md p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
                             >
@@ -1371,6 +1444,7 @@ export function KanbanPreviewDrawer({
               >
                 {replyAttachments.length > 0 ? (
                   <KanbanAttachmentTray
+                    lang={lang}
                     attachments={replyAttachments}
                     onRemove={removeReplyAttachment}
                   />
@@ -1444,18 +1518,18 @@ export function KanbanPreviewDrawer({
                     activeUserInput
                       ? tk(
                           lang,
-                          "也可直接输入自定义回答，回车提交…",
+                          "Ketik jawaban kustom lalu tekan Enter…",
                           "Type a custom answer and press Enter…",
                         )
                       : item.isWorking
                         ? tk(
                             lang,
-                            "思考中也可连续输入追问，回车即发…",
+                            "Tetap bisa mengetik saat AI berpikir, Enter untuk kirim…",
                             "Keep typing while thinking, press Enter to send…",
                           )
                         : tk(
                             lang,
-                            "输入回复，可粘贴图片/文件，空框按 ↑ 召回上一句…",
+                            "Balas, tempel screenshot/file, atau tekan ↑ untuk riwayat…",
                             "Reply, paste screenshots/files, or press ↑ to recall…",
                           )
                   }
@@ -1465,6 +1539,7 @@ export function KanbanPreviewDrawer({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <KanbanAttachButton
+                      lang={lang}
                       label=""
                       onFilesSelected={(files) => void addReplyFiles(files)}
                     />
@@ -1482,6 +1557,7 @@ export function KanbanPreviewDrawer({
                       label={item.thread.title || item.projectTitle}
                     />
                     <KanbanModelPicker
+                      lang={lang}
                       environmentId={environmentId}
                       value={selectedModel}
                       onChange={setSelectedModel}
@@ -1495,10 +1571,10 @@ export function KanbanPreviewDrawer({
                         interactionMode === "plan"
                           ? tk(
                               lang,
-                              "当前为 Plan 规划模式，点击切回默认",
+                              "Mode Plan aktif, klik untuk kembali ke Default",
                               "Plan mode active, click for Default",
                             )
-                          : tk(lang, "切换为 Plan 规划模式", "Switch to Plan mode")
+                          : tk(lang, "Beralih ke mode Plan", "Switch to Plan mode")
                       }
                       className={cn(
                         "inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
@@ -1508,7 +1584,7 @@ export function KanbanPreviewDrawer({
                       )}
                     >
                       <ListChecksIcon className="size-3" />
-                      {interactionMode === "plan" ? "Plan" : tk(lang, "默认", "Default")}
+                      {interactionMode === "plan" ? "Plan" : tk(lang, "Default", "Default")}
                     </button>
                     <button
                       type="button"
@@ -1517,12 +1593,12 @@ export function KanbanPreviewDrawer({
                         runtimeMode === "approval-required"
                           ? tk(
                               lang,
-                              "当前为需审批模式，点击切回全权限",
+                              "Mode konfirmasi aktif, klik untuk akses penuh",
                               "Supervised mode, click for Full access",
                             )
                           : tk(
                               lang,
-                              "当前为全权限模式，点击切换需审批",
+                              "Akses penuh aktif, klik untuk mode konfirmasi",
                               "Full access, click for Supervised mode",
                             )
                       }
@@ -1539,8 +1615,8 @@ export function KanbanPreviewDrawer({
                         <ShieldCheckIcon className="size-3" />
                       )}
                       {runtimeMode === "approval-required"
-                        ? tk(lang, "需审批", "Ask")
-                        : tk(lang, "全权限", "Full")}
+                        ? tk(lang, "Tanya", "Ask")
+                        : tk(lang, "Penuh", "Full")}
                     </button>
                   </div>
 
@@ -1548,7 +1624,7 @@ export function KanbanPreviewDrawer({
                     {item.isWorking ? (
                       <Button size="xs" variant="outline" onClick={() => void handleStopRun()}>
                         <SquareIcon className="size-3" />
-                        {tk(lang, "停止", "Stop")}
+                        {tk(lang, "Stop", "Stop")}
                       </Button>
                     ) : null}
                     {item.isWorking ? (
@@ -1558,7 +1634,7 @@ export function KanbanPreviewDrawer({
                         disabled={!replyText.trim() && replyAttachments.length === 0}
                         onClick={() => void handleSendReply("queue")}
                       >
-                        {tk(lang, "排队", "Queue")}
+                        {tk(lang, "Antre", "Queue")}
                       </Button>
                     ) : null}
                     <Button
@@ -1568,8 +1644,8 @@ export function KanbanPreviewDrawer({
                     >
                       <SendHorizontalIcon className="size-3.5" />
                       {uploadingCount > 0
-                        ? tk(lang, "上传中", "Uploading")
-                        : tk(lang, "发送", "Send")}
+                        ? tk(lang, "Mengunggah", "Uploading")
+                        : tk(lang, "Kirim", "Send")}
                     </Button>
                   </div>
                 </div>
@@ -1582,7 +1658,7 @@ export function KanbanPreviewDrawer({
               <div
                 role="separator"
                 aria-orientation="vertical"
-                aria-label={tk(lang, "拖拽调整右侧预览宽度", "Resize split pane")}
+                aria-label={tk(lang, "Seret untuk ubah lebar panel", "Resize split pane")}
                 onPointerDown={startSplitResize}
                 className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/50"
               />
@@ -1596,8 +1672,8 @@ export function KanbanPreviewDrawer({
                       {showFileSplitPane && activeFileSurface
                         ? (activeFileSurface.attachment?.name ??
                           activeFileSurface.relativePath ??
-                          tk(lang, "文件预览", "File preview"))
-                        : tk(lang, "代码改动 (Git Diff)", "Changes (Git Diff)")}
+                          tk(lang, "Pratinjau file", "File preview"))
+                        : tk(lang, "Perubahan (Git Diff)", "Changes (Git Diff)")}
                     </span>
                     {showFileSplitPane && item.workspaceRoot ? (
                       <button
@@ -1615,7 +1691,7 @@ export function KanbanPreviewDrawer({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={tk(lang, "关闭右侧分屏", "Close split pane")}
+                    aria-label={tk(lang, "Tutup panel samping", "Close split pane")}
                     onClick={() => {
                       if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
                       setShowDiffSplitPane(false);

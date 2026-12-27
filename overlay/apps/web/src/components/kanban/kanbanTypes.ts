@@ -1,7 +1,8 @@
-/* oxlint-disable t3code/no-untranslated-copy -- personal Chinese kanban fork */
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
+import { type KanbanLang, tk } from "./kanbanI18n";
 import type { CollectionStatus } from "./kanbanStorage";
 
 export const SEVEN_DAYS_MS = 7 * 24 * 3_600_000;
@@ -65,18 +66,29 @@ export function hashColor(seed: string): string {
 }
 
 export function shortenHost(label: string): string {
-  if (/primary|this machine|本机/i.test(label)) return "Local";
-  if (/mac\s*mini/i.test(label)) return "Mini";
-  if (/air/i.test(label)) return "Air";
-  if (/win/i.test(label)) return "Win";
-  return label.length > 8 ? `${label.slice(0, 8)}…` : label;
+  if (/primary|this machine|local/i.test(label)) return "Local";
+  const cleaned = label.trim();
+  return cleaned.length > 10 ? `${cleaned.slice(0, 10)}…` : cleaned;
 }
 
-export function formatAge(hours: number): string {
-  if (!Number.isFinite(hours) || hours < 0.15) return "刚刚";
-  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m前`;
-  if (hours < 24) return `${Math.round(hours)}h前`;
-  return `${Math.round(hours / 24)}天前`;
+export function formatModelTag(model: string): string {
+  if (!model) return "";
+  const compact = model.replace(/^claude-/, "").replace(/^openai\//, "");
+  return compact.length > 18 ? `${compact.slice(0, 17)}…` : compact;
+}
+
+export function formatAge(hours: number, lang: KanbanLang = "en"): string {
+  if (!Number.isFinite(hours) || hours < 0.15) return tk(lang, "baru saja", "just now");
+  if (hours < 1) {
+    const mins = Math.max(1, Math.round(hours * 60));
+    return tk(lang, `${mins}m lalu`, `${mins}m ago`);
+  }
+  if (hours < 24) {
+    const hrs = Math.round(hours);
+    return tk(lang, `${hrs}j lalu`, `${hrs}h ago`);
+  }
+  const days = Math.round(hours / 24);
+  return tk(lang, `${days}h lalu`, `${days}d ago`);
 }
 
 export function isAutomatedThread(thread: EnvironmentThreadShell): boolean {
@@ -94,16 +106,51 @@ export function isCompletedRunStatus(thread: EnvironmentThreadShell): boolean {
   return runStatus !== "interrupted" && runStatus !== "cancelled" && runStatus !== "failed";
 }
 
-export function collectionStatusLabel(status: CollectionStatus): string {
+export interface ThreadAttentionFlags {
+  readonly isError: boolean;
+  readonly needsInput: boolean;
+  readonly isUnseenDone: boolean;
+  readonly isNeverVisitedDone: boolean;
+  readonly needsAttention: boolean;
+}
+
+/**
+ * Single source of truth used by both SidebarKanbanEntry and KanbanPage
+ * so the sidebar badge always matches the Needs Review column count.
+ */
+export function classifyThreadAttention(
+  thread: EnvironmentThreadShell,
+  lastVisitedAt: string | null | undefined,
+): ThreadAttentionFlags {
+  const status = thread.runtime?.status ?? thread.latestRun?.status ?? "";
+  const isError =
+    status === "interrupted" || status === "failed" || Boolean(thread.runtime?.lastError);
+  const needsInput =
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null ||
+    thread.hasActionableProposedPlan;
+  const isUnseenDone = hasUnseenCompletion({ latestRun: thread.latestRun, lastVisitedAt });
+  const isNeverVisitedDone = !lastVisitedAt && isCompletedRunStatus(thread);
+  return {
+    isError,
+    needsInput,
+    isUnseenDone,
+    isNeverVisitedDone,
+    needsAttention: needsInput || isError || isUnseenDone || isNeverVisitedDone,
+  };
+}
+
+export function collectionStatusLabel(status: CollectionStatus, lang: KanbanLang = "en"): string {
   switch (status) {
     case "planned":
-      return "待开始";
+      return tk(lang, "Terencana", "Planned");
     case "in_progress":
-      return "推进中";
+      return tk(lang, "Berjalan", "Active");
     case "review":
-      return "待验收";
+      return tk(lang, "Ditinjau", "Review");
     case "done":
-      return "已验收";
+      return tk(lang, "Selesai", "Done");
   }
 }
 
@@ -123,22 +170,34 @@ function cleanSnippetLine(raw: string): string {
   return compact.length > 72 ? `${compact.slice(0, 72)}…` : compact;
 }
 
-export function extractCardSnippet(item: EnrichedThread): CardSnippet | null {
+export function extractCardSnippet(
+  item: EnrichedThread,
+  lang: KanbanLang = "en",
+): CardSnippet | null {
   if (item.isError) {
     const err = item.thread.runtime?.lastError?.trim();
     return {
-      text: err ? cleanSnippetLine(err) : "运行异常中断",
+      text: err ? cleanSnippetLine(err) : tk(lang, "Berhenti karena error", "Stopped with error"),
       tone: "error",
     };
   }
   if (item.thread.hasPendingApprovals) {
-    return { text: "等待确认命令权限", tone: "warning" };
+    return {
+      text: tk(lang, "Menunggu persetujuan perintah", "Waiting for command approval"),
+      tone: "warning",
+    };
   }
   if (item.thread.hasPendingUserInput) {
-    return { text: "AI 正在等你选择或回答", tone: "warning" };
+    return {
+      text: tk(lang, "AI menunggu jawaban atau pilihan", "Waiting for your answer or choice"),
+      tone: "warning",
+    };
   }
   if (item.thread.hasActionableProposedPlan) {
-    return { text: "方案已就绪，点击可批准执行", tone: "primary" };
+    return {
+      text: tk(lang, "Rencana siap, klik untuk setujui", "Plan ready, click to approve"),
+      tone: "primary",
+    };
   }
   if (item.column === "confirm") {
     const latest = item.thread.source?.latestVisibleMessage;

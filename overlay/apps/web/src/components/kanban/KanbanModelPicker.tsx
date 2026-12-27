@@ -1,11 +1,9 @@
 /* oxlint-disable t3code/no-untranslated-copy -- personal Chinese kanban fork */
 import { useAtomValue } from "@effect/atom-react";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { useMessages } from "gt-react";
 import { CpuIcon } from "lucide-react";
@@ -21,6 +19,7 @@ import { environmentServerConfigsAtom } from "../../state/server";
 import { ComposerEffortColumn, describeComposerEffort } from "../chat/ComposerModelEffort";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import type { TraitsSelectionInput } from "../chat/TraitsPicker";
+import { type KanbanLang, tk, useKanbanLang } from "./kanbanI18n";
 
 const LAST_MODEL_STORAGE_KEY = "t3code:kanban:last-model:v1";
 
@@ -62,6 +61,7 @@ interface KanbanModelPickerProps {
   readonly placement?: "top" | "bottom";
   readonly compact?: boolean;
   readonly disabled?: boolean;
+  readonly lang?: KanbanLang;
 }
 
 export function KanbanModelPicker({
@@ -70,7 +70,10 @@ export function KanbanModelPicker({
   onChange,
   compact = false,
   disabled = false,
+  lang: langProp,
 }: KanbanModelPickerProps) {
+  const detectedLang = useKanbanLang();
+  const lang = langProp ?? detectedLang;
   const messages = useMessages();
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const serverConfig = environmentId ? serverConfigs.get(environmentId) : undefined;
@@ -91,7 +94,7 @@ export function KanbanModelPicker({
         )}
       >
         <CpuIcon className="size-3 shrink-0 opacity-70" />
-        <span>{"加载模型中…"}</span>
+        <span>{tk(lang, "Memuat model…", "Loading models…")}</span>
       </span>
     );
   }

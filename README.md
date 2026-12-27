@@ -52,10 +52,51 @@ Need zero distractions? Click **Focus** on **Board** to collapse down to a spaci
 <p align="center">
   <img src="./assets/hero-pipeline-en.jpg" width="100%" alt="T3 Code Kanban Pipeline view with Plan, Execute, Done columns and searchable Threebot bot picker" />
 </p>
+
 - **Native Bot discovery** via T3 Code's `projectEnvironment.readFile` (`.bot/bot.json`, `AGENTS.md` before `<!-- bot:managed:start -->`, `memory/MEMORY.md`, and `.bot/skills/*/SKILL.md`) — no separate auth bypass or direct gateway calls required.
 - **Per-column Bot, Model & Prompt**: pick a Threebot Bot (searchable Select2-style picker) and/or model per column, set interaction mode (`plan` uses a structured read-only `/plan` directive across models), and edit or replace each stage's default prompt in a spacious modal.
 - **Manage Columns modal**: show/hide columns, reorder with `↑`/`↓`, add custom stages or presets (`UI Test`, `QA`, `Security`, `Docs`), attach Threebot skills or custom checklists, and toggle `Auto-advance`.
 - **`Direct` flag**: visible directly in New Task (`N`) and inline Todo edit; when enabled, completing `Execute` automatically advances to the next auto-advance column until `Done`.
+
+#### Assigning Tasks to a Threebot Bot
+1. Ensure your Threebot Bot folder is added as a project in the **same T3 Code server** (Threebot creates each Bot folder with `.bot/bot.json`).
+2. Open **Kanban → Pipeline** and click the Bot dropdown in any stage column header (`Plan`, `Execute`, or custom columns) to pick a Bot + Model.
+3. Create a task (`N`), enable **Pipeline** (or **Direct** for auto-advance), and dispatch or drag the card into a stage — the Bot's instructions (`AGENTS.md`), memory (`memory/MEMORY.md`), and skills (`.bot/skills/*/SKILL.md`) are automatically injected into the run inside your task's repository.
+
+#### Creating a Bot Manually (without Threebot UI)
+Add a folder containing `.bot/bot.json` (and optional `AGENTS.md`, `memory/MEMORY.md`, and `.bot/skills/<name>/SKILL.md`), then register that folder as a project in T3 Code:
+
+```text
+my-bot/
+├── .bot/
+│   ├── bot.json            # { "name": "PlanBot", "label": "Architect", "color": "#3b82f6" }
+│   └── skills/
+│       └── my-skill/
+│           └── SKILL.md
+├── AGENTS.md               # Standing instructions (text above <!-- bot:managed:start -->)
+└── memory/
+    └── MEMORY.md           # Optional persistent memory
+```
+
+#### Adding a Hermes Agent as a Threebot Bot
+If you already use [Hermes Agent](https://github.com/NousResearch/hermes-agent) (`~/.hermes` or `~/.hermes/profiles/<name>`), Threebot includes a built-in one-click importer that brings over your agent's persona, memory, and skills **read-only** (secrets like `.env`, `auth.json`, tokens, and databases are never read or copied):
+
+1. Open **Threebot** on the same machine as Hermes.
+2. Go to **Settings → Bots → Import from agents** (or **New Bot → Import from agents**), which opens straight on the **Hermes** tab.
+3. Keep the default `~/.hermes` path (or enter a specific profile such as `~/.hermes/profiles/coder`) and click **Look**.
+4. Review the preview, choose which Bots, memory files, and skills to import, and click **Import**.
+5. Each imported Bot opens as its own T3 Code project/thread and **automatically appears in Kanban's Threebot Bot picker** with its memory & skills ready to use.
+
+| Hermes Agent | Threebot Bot | Notes |
+| --- | --- | --- |
+| `~/.hermes/` & `~/.hermes/profiles/<name>/` | One Bot per profile | Imported automatically |
+| `SOUL.md` (+ `IDENTITY.md`, `PERSONA.md`) | `AGENTS.md` (above managed block) | Injected by Kanban Pipeline |
+| `memories/MEMORY.md` & `memories/*.md` | `memory/MEMORY.md` & `memory/notes/` | Deduplicated; never overwrites existing Bots |
+| `skills/<name>/SKILL.md` (+ scripts/refs) | `.bot/skills/<name>/` | Available by default in Kanban |
+| `cron/jobs.json` / `config.yaml` MCP | Threebot Routines / **Settings → Apps** | Configure after import (see `migrate-from-hermes.md`) |
+| `.env`, `auth.json`, `*.db` | **Skipped** (re-enter in **Settings → Vault**) | Secrets are never copied |
+
+> **Tip:** To keep running Hermes itself as an ACP harness under T3 Code, it can also run via `hermes acp` without losing your imported Threebot Bot profile.
 
 ### Scheduled Tasks (Cron & Native T3 Code / Threebot Sync)
 - Built directly on **T3 Code's persistent server-side `ScheduledTasks` engine** — the exact same scheduler subscribed to by **Threebot Routines**, so schedules keep running when the browser is closed and stay in sync automatically.
@@ -73,6 +114,7 @@ Need zero distractions? Click **Focus** on **Board** to collapse down to a spaci
 <p align="center">
   <img src="./assets/hero-gantt-en.jpg" width="100%" alt="T3 Code Kanban Gantt view with dd-MM-yyyy date bars, milestone diamond, Today marker, and Unscheduled tray" />
 </p>
+
 - Optional **`Start date` / `Due date`** picker in New Task, inline Todo edit, Edit Todo modal, Preview Drawer header, and Gantt rows/tray.
 - Always displays **`dd-MM-yyyy`** (day-month-year) with typed input (`dd-mm-yyyy`, `dd/mm/yyyy`, or `yyyy-mm-dd`), quick chips (`Today`, `Tomorrow`, `+3d`, `+1w`, `Clear`), and automatic healing of legacy 2-digit `00xx` years (e.g., `0026-12-27` → `2026-12-27`).
 - Compact `dueDate` badge appears on Board, Pipeline, and Todo cards **only when set** (highlighted in error style when overdue).

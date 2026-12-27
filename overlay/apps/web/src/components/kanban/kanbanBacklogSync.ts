@@ -35,6 +35,7 @@ export interface BacklogSyncAnchor {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly label: string;
+  readonly isScratch?: boolean | undefined;
 }
 
 export interface KanbanBacklogFile {
@@ -241,6 +242,32 @@ export async function readRemoteBacklog(anchor: BacklogSyncAnchor): Promise<{
     revision: fileContentRevision(value.contents),
     data: parsed,
   };
+}
+
+/**
+ * Discovers the best sync anchor automatically across active T3 projects:
+ * 1. Existing `.t3-kanban/backlog.json` with the newest `updatedAt`.
+ * 2. T3 Code's managed scratch project (`isScratch`) so git repos stay clean.
+ * 3. First available project anchor.
+ */
+export async function discoverBacklogAnchor(
+  anchors: readonly BacklogSyncAnchor[],
+): Promise<BacklogSyncAnchor | null> {
+  if (anchors.length === 0) return null;
+  const results = await Promise.allSettled(
+    anchors.map(async (anchor) => ({ anchor, remote: await readRemoteBacklog(anchor) })),
+  );
+  let best: { readonly anchor: BacklogSyncAnchor; readonly updatedMs: number } | null = null;
+  for (const res of results) {
+    if (res.status !== "fulfilled" || !res.value.remote.exists) continue;
+    const ms = Date.parse(res.value.remote.data.updatedAt);
+    const updatedMs = Number.isFinite(ms) ? ms : 0;
+    if (!best || updatedMs > best.updatedMs) {
+      best = { anchor: res.value.anchor, updatedMs };
+    }
+  }
+  if (best) return best.anchor;
+  return anchors.find((a) => a.isScratch) ?? anchors[0] ?? null;
 }
 
 function isChangedOnDiskError(error: unknown): boolean {

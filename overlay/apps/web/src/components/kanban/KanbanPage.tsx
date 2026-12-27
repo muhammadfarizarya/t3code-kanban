@@ -59,6 +59,7 @@ import { KanbanHeaderBar } from "./KanbanHeaderBar";
 import {
   type BacklogSyncAnchor,
   type BacklogSyncPhase,
+  discoverBacklogAnchor,
   downloadBacklogJson,
   mergePipelineDefaults,
   mergeSyncedRecords,
@@ -274,12 +275,14 @@ export function KanbanPage() {
       environmentId: p.project.environmentId,
       cwd: p.project.workspaceRoot!,
       label: `${p.project.title} (${shortenHost(p.hostLabel)})`,
+      isScratch: p.project.isScratch === true,
     }));
 
   const activeSyncAnchor =
     (prefs.backlogSyncProjectKey
       ? syncAnchors.find((a) => a.projectKey === prefs.backlogSyncProjectKey)
       : null) ?? null;
+  const autoDiscoverRanRef = useRef(false);
 
   const runBacklogSync = async (
     anchor: BacklogSyncAnchor | null,
@@ -349,7 +352,28 @@ export function KanbanPage() {
   };
 
   const activeSyncAnchorKey = activeSyncAnchor?.projectKey ?? "";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pulls synced backlog when page opens, anchor changes, or tab regains focus
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-discovers sync anchor once projects load when sync has not been configured or explicitly disabled
+  useEffect(() => {
+    if (autoDiscoverRanRef.current) return;
+    if (prefs.backlogSyncDisabled) return;
+    if (activeSyncAnchor) {
+      autoDiscoverRanRef.current = true;
+      return;
+    }
+    if (syncAnchors.length === 0) return;
+    autoDiscoverRanRef.current = true;
+    let cancelled = false;
+    void discoverBacklogAnchor(syncAnchors).then((found) => {
+      if (cancelled || !found) return;
+      updatePrefs({ backlogSyncProjectKey: found.projectKey, backlogSyncDisabled: false });
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSyncAnchorKey, prefs.backlogSyncDisabled, syncAnchors.length]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pulls synced backlog when page opens, anchor changes, tab regains focus, or on 20s interval
   useEffect(() => {
     if (!activeSyncAnchor) {
       setSyncPhase("off");
@@ -357,10 +381,15 @@ export function KanbanPage() {
     }
     void runBacklogSync(activeSyncAnchor, { writeIfChanged: true, silent: true });
     const onFocus = () => {
-      void runBacklogSync(activeSyncAnchor, { writeIfChanged: false, silent: true });
+      void runBacklogSync(activeSyncAnchor, { writeIfChanged: true, silent: true });
     };
+    const intervalId = window.setInterval(() => {
+      if (document.hidden || syncInFlightRef.current) return;
+      void runBacklogSync(activeSyncAnchor, { writeIfChanged: true, silent: true });
+    }, 20_000);
     window.addEventListener("focus", onFocus);
     return () => {
+      window.clearInterval(intervalId);
       window.removeEventListener("focus", onFocus);
       if (syncTimerRef.current !== null) {
         window.clearTimeout(syncTimerRef.current);
@@ -1898,7 +1927,12 @@ export function KanbanPage() {
         syncPhase={syncPhase}
         lastSyncedAt={lastSyncedAt}
         lastSyncError={lastSyncError}
-        onSelectSyncAnchor={(projectKey) => updatePrefs({ backlogSyncProjectKey: projectKey })}
+        onSelectSyncAnchor={(projectKey) =>
+          updatePrefs({
+            backlogSyncProjectKey: projectKey,
+            backlogSyncDisabled: projectKey === "",
+          })
+        }
         onSyncNow={() => void runBacklogSync(activeSyncAnchor, { writeIfChanged: true })}
         onExportBacklog={() =>
           downloadBacklogJson(

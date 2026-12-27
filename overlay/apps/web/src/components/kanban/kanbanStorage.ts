@@ -56,6 +56,7 @@ export interface KanbanPrefs {
   readonly focusMode?: boolean;
   readonly lang?: KanbanLangPref;
   readonly backlogSyncProjectKey?: string;
+  readonly backlogSyncDisabled?: boolean;
 }
 
 const TODOS_KEY = "t3code:kanban:todos:v1";
@@ -77,6 +78,7 @@ export const DEFAULT_PREFS: KanbanPrefs = {
   focusMode: false,
   lang: "auto",
   backlogSyncProjectKey: "",
+  backlogSyncDisabled: false,
 };
 
 export const COLLECTION_COLORS = [

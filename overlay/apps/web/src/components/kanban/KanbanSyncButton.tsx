@@ -1,9 +1,6 @@
 import {
   CloudAlertIcon,
-  CloudCheckIcon,
-  CloudOffIcon,
   DownloadIcon,
-  Loader2Icon,
   RefreshCwIcon,
   UploadIcon,
   XIcon,
@@ -13,13 +10,14 @@ import { useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   BACKLOG_SYNC_RELATIVE_PATH,
   type BacklogSyncAnchor,
   type BacklogSyncPhase,
 } from "./kanbanBacklogSync";
 import { type KanbanLang, tk } from "./kanbanI18n";
-import { KANBAN_FOCUS_RING_CLASS, KANBAN_SELECT_CLASS } from "./kanbanUiClasses";
+import { KANBAN_SELECT_CLASS } from "./kanbanUiClasses";
 
 export interface KanbanSyncButtonProps {
   readonly lang: KanbanLang;
@@ -34,6 +32,10 @@ export interface KanbanSyncButtonProps {
   readonly onImportJson: (file: File) => void;
 }
 
+/**
+ * Auto-sync runs silently in the background; this header indicator renders only
+ * when sync encounters an error so the header stays quiet during normal use.
+ */
 export function KanbanSyncButton({
   lang,
   anchors,
@@ -49,6 +51,10 @@ export function KanbanSyncButton({
   const [open, setOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  if (phase !== "error") {
+    return null;
+  }
+
   const selectedAnchor = anchors.find((a) => a.projectKey === selectedProjectKey) ?? null;
 
   const formattedTime = (() => {
@@ -58,14 +64,9 @@ export function KanbanSyncButton({
     return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   })();
 
-  const Icon =
-    phase === "syncing"
-      ? Loader2Icon
-      : phase === "error"
-        ? CloudAlertIcon
-        : phase === "synced"
-          ? CloudCheckIcon
-          : CloudOffIcon;
+  const tooltipLabel = lastError
+    ? tk(lang, `Sinkronisasi gagal: ${lastError}`, `Sync failed: ${lastError}`)
+    : tk(lang, "Sinkronisasi backlog gagal", "Backlog sync failed");
 
   return (
     <>
@@ -82,42 +83,33 @@ export function KanbanSyncButton({
       />
 
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={
-            <button
-              type="button"
-              aria-label={tk(lang, "Pengaturan sinkronisasi backlog", "Backlog sync settings")}
-              className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-[var(--control-radius)] border px-2 text-2xs font-medium shadow-xs/5 transition-colors",
-                KANBAN_FOCUS_RING_CLASS,
-                phase === "synced"
-                  ? "border-success/35 bg-success/8 text-success-foreground hover:bg-success/14 dark:bg-success/16"
-                  : phase === "error"
-                    ? "border-warning/35 bg-warning/8 text-warning-foreground hover:bg-warning/14 dark:bg-warning/16"
-                    : phase === "syncing"
-                      ? "border-info/35 bg-info/8 text-info-foreground dark:bg-info/16"
-                      : "border-input bg-background text-muted-foreground hover:bg-accent/50 hover:text-foreground dark:bg-input/32",
-              )}
-            />
-          }
-        >
-          <Icon aria-hidden="true" className={cn("size-3.5", phase === "syncing" && "animate-spin")} />
-          <span className="hidden sm:inline">
-            {phase === "syncing"
-              ? tk(lang, "Sync…", "Sync…")
-              : phase === "synced"
-                ? tk(lang, "Sinkron", "Synced")
-                : phase === "error"
-                  ? tk(lang, "Gagal", "Error")
-                  : tk(lang, "Lokal", "Local")}
-          </span>
-        </PopoverTrigger>
+        <Tooltip>
+          <TooltipTrigger
+            delay={200}
+            closeDelay={80}
+            render={
+              <PopoverTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="outline"
+                    aria-label={tooltipLabel}
+                    className="border-warning/40 text-warning-foreground"
+                  />
+                }
+              />
+            }
+          >
+            <CloudAlertIcon aria-hidden="true" className="size-3.5 text-warning" />
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">{tooltipLabel}</TooltipPopup>
+        </Tooltip>
 
         <PopoverPopup side="bottom" align="end" width="md" padding="compact">
           <div className="p-0.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-foreground">
-                {tk(lang, "Sinkronisasi Backlog", "Backlog Sync")}
+                {tk(lang, "Sinkronisasi gagal", "Sync error")}
               </span>
               <Button
                 size="icon-xs"
@@ -129,13 +121,11 @@ export function KanbanSyncButton({
               </Button>
             </div>
 
-            <p className="mt-1.5 text-2xs leading-relaxed text-muted-foreground">
-              {tk(
-                lang,
-                `Menyimpan Todo & Grup ke ${BACKLOG_SYNC_RELATIVE_PATH} di proyek pilihan agar sinkron di web, desktop, & remote.`,
-                `Saves Todo & Tags to ${BACKLOG_SYNC_RELATIVE_PATH} inside the selected project so they stay synced across web, desktop, and remote.`,
-              )}
-            </p>
+            {lastError ? (
+              <p className="mt-1.5 rounded-md bg-warning/8 px-2.5 py-1.5 text-2xs text-warning-foreground dark:bg-warning/16">
+                {lastError}
+              </p>
+            ) : null}
 
             <label className="mt-3 flex flex-col gap-1">
               <span className="text-2xs font-medium text-foreground">
@@ -151,7 +141,9 @@ export function KanbanSyncButton({
                 </option>
                 {anchors.map((anchor) => (
                   <option key={anchor.projectKey} value={anchor.projectKey}>
-                    {anchor.label}
+                    {anchor.isScratch
+                      ? `${anchor.label} (${tk(lang, "bersih dari Git", "Git-free")})`
+                      : anchor.label}
                   </option>
                 ))}
               </select>
@@ -163,9 +155,7 @@ export function KanbanSyncButton({
                   <div className="truncate font-mono text-[10px] text-muted-foreground">
                     {BACKLOG_SYNC_RELATIVE_PATH}
                   </div>
-                  {lastError ? (
-                    <div className="mt-0.5 truncate text-warning-foreground">{lastError}</div>
-                  ) : formattedTime ? (
+                  {formattedTime ? (
                     <div className="mt-0.5 text-muted-foreground">
                       {tk(
                         lang,
@@ -175,35 +165,32 @@ export function KanbanSyncButton({
                     </div>
                   ) : null}
                 </div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={phase === "syncing"}
-                  onClick={onSyncNow}
-                >
-                  <RefreshCwIcon
-                    aria-hidden="true"
-                    className={cn("size-3", phase === "syncing" && "animate-spin")}
-                  />
-                  {tk(lang, "Sync", "Sync")}
+                <Button size="xs" variant="outline" onClick={onSyncNow}>
+                  <RefreshCwIcon aria-hidden="true" className="size-3" />
+                  {tk(lang, "Coba lagi", "Retry")}
                 </Button>
               </div>
             ) : null}
 
-            <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5">
-              <Button size="xs" variant="ghost" onClick={onExportJson}>
-                <DownloadIcon aria-hidden="true" className="size-3" />
-                {tk(lang, "Ekspor JSON", "Export")}
-              </Button>
-              <Button
-                size="xs"
-                variant="ghost"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <UploadIcon aria-hidden="true" className="size-3" />
-                {tk(lang, "Impor JSON", "Import")}
-              </Button>
-            </div>
+            <details className="mt-3 border-t border-border pt-2 text-2xs text-muted-foreground">
+              <summary className="cursor-pointer select-none font-medium hover:text-foreground">
+                {tk(lang, "Backup manual (JSON)", "Manual backup (JSON)")}
+              </summary>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <Button size="xs" variant="ghost" onClick={onExportJson}>
+                  <DownloadIcon aria-hidden="true" className="size-3" />
+                  {tk(lang, "Ekspor JSON", "Export")}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <UploadIcon aria-hidden="true" className="size-3" />
+                  {tk(lang, "Impor JSON", "Import")}
+                </Button>
+              </div>
+            </details>
           </div>
         </PopoverPopup>
       </Popover>

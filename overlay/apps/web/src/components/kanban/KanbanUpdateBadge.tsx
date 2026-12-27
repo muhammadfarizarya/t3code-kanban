@@ -2,6 +2,7 @@ import { ArrowUpCircleIcon, CheckIcon, CopyIcon, ExternalLinkIcon, XIcon } from 
 import { useEffect, useState } from "react";
 
 import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { type KanbanLang, tk, useKanbanLang } from "./kanbanI18n";
 
@@ -142,32 +143,30 @@ export function KanbanUpdateBadge({ langOverride }: { readonly langOverride?: Ka
   };
 
   return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex h-7 items-center gap-1 rounded-lg bg-primary/12 px-2 text-2xs font-medium text-primary transition-colors hover:bg-primary/20"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={<Button size="xs" variant="outline" />}
       >
-        <ArrowUpCircleIcon className="size-3.5" />
+        <ArrowUpCircleIcon aria-hidden="true" className="size-3.5 text-info" />
         <span>
           {tk(lang, `Pembaruan ${info.latestTag}`, `Update ${info.latestTag}`)}
         </span>
-      </button>
+      </PopoverTrigger>
 
-      {open ? (
-        <div className="absolute top-9 right-0 z-50 w-80 rounded-xl border border-border/80 bg-popover p-3.5 shadow-xl ring-1 ring-border/30">
+      <PopoverPopup side="bottom" align="end" width="md" padding="compact">
+        <div className="p-0.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">
               {tk(lang, `Rilis baru ${info.latestTag}`, `New release ${info.latestTag}`)}
             </span>
-            <button
-              type="button"
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
               aria-label={tk(lang, "Abaikan pengingat versi ini", "Dismiss update notice")}
               onClick={handleDismiss}
-              className="rounded-md p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
-              <XIcon className="size-3.5" />
-            </button>
+              <XIcon aria-hidden="true" className="size-3.5" />
+            </Button>
           </div>
           {info.body ? (
             <p className="mt-2 line-clamp-4 whitespace-pre-wrap text-2xs leading-relaxed text-muted-foreground">
@@ -176,7 +175,11 @@ export function KanbanUpdateBadge({ langOverride }: { readonly langOverride?: Ka
           ) : null}
           <div className="mt-3 flex items-center justify-between gap-2">
             <Button size="xs" onClick={handleCopy}>
-              {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+              {copied ? (
+                <CheckIcon aria-hidden="true" className="size-3" />
+              ) : (
+                <CopyIcon aria-hidden="true" className="size-3" />
+              )}
               {copied
                 ? tk(lang, "Disalin", "Copied")
                 : tk(lang, "Salin perintah update", "Copy update cmd")}
@@ -188,11 +191,11 @@ export function KanbanUpdateBadge({ langOverride }: { readonly langOverride?: Ka
               className="inline-flex items-center gap-1 text-2xs font-medium text-muted-foreground hover:text-foreground"
             >
               <span>{tk(lang, "Lihat rilis", "View release")}</span>
-              <ExternalLinkIcon className="size-3" />
+              <ExternalLinkIcon aria-hidden="true" className="size-3" />
             </a>
           </div>
         </div>
-      ) : null}
-    </div>
+      </PopoverPopup>
+    </Popover>
   );
 }

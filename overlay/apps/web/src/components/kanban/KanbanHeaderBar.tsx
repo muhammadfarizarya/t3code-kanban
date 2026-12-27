@@ -19,7 +19,11 @@ import {
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { type KanbanLang, tk } from "./kanbanI18n";
 import type {
@@ -30,9 +34,16 @@ import type {
   KanbanViewMode,
 } from "./kanbanStorage";
 import { collectionStatusLabel, shortenHost } from "./kanbanTypes";
+import {
+  KANBAN_FOCUS_RING_CLASS,
+  KANBAN_SELECT_CLASS,
+  KANBAN_TOGGLE_MD_CLASS,
+  KANBAN_TOGGLE_SM_CLASS,
+} from "./kanbanUiClasses";
 import type { BacklogSyncAnchor, BacklogSyncPhase } from "./kanbanBacklogSync";
 import { KanbanSyncButton } from "./KanbanSyncButton";
 import { KanbanUpdateBadge } from "./KanbanUpdateBadge";
+import { KanbanUsageButton } from "./KanbanUsageButton";
 
 export interface KanbanHeaderEnvironment {
   readonly environmentId: EnvironmentId;
@@ -120,16 +131,25 @@ export function KanbanHeaderBar({
     <>
       <WorkspacePageHeader
         electron={isElectron}
-        className="justify-between border-b border-border/70 bg-background/95"
+        className="surface-glass justify-between border-b border-border"
       >
         <div className="flex min-w-0 items-center gap-3 [-webkit-app-region:no-drag]">
           <div className="flex min-w-0 items-center gap-2">
-            <KanbanSquareIcon className="size-4 shrink-0 text-primary" />
+            <KanbanSquareIcon className="size-4 shrink-0 text-foreground" aria-hidden="true" />
             <span className="truncate text-sm font-semibold tracking-tight text-foreground">
               {tk(lang, "Papan Kanban", "Project Kanban")}
             </span>
           </div>
-          <div className="inline-flex items-center rounded-lg bg-muted/60 p-0.5">
+          <ToggleGroup
+            aria-label={tk(lang, "Mode tampilan Kanban", "Kanban view mode")}
+            variant="segmented"
+            size="segmented"
+            value={[prefs.view]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next) updatePrefs({ view: next as KanbanViewMode });
+            }}
+          >
             {(
               [
                 ["board", tk(lang, "Papan", "Board"), KanbanSquareIcon],
@@ -138,22 +158,12 @@ export function KanbanHeaderBar({
                 ["list", tk(lang, "Daftar", "List"), ListIcon],
               ] as const
             ).map(([mode, label, Icon]) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => updatePrefs({ view: mode as KanbanViewMode })}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-all",
-                  prefs.view === mode
-                    ? "bg-card text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Icon className="size-3" />
+              <Toggle key={mode} value={mode} className={KANBAN_TOGGLE_MD_CLASS}>
+                <Icon className="size-3.5" aria-hidden="true" />
                 {label}
-              </button>
+              </Toggle>
             ))}
-          </div>
+          </ToggleGroup>
         </div>
 
         <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
@@ -172,11 +182,49 @@ export function KanbanHeaderBar({
             onImportJson={onImportBacklog}
           />
 
-          <div className="relative flex items-center">
-            <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
-            <input
+          <KanbanUsageButton lang={lang} />
+
+          <Tooltip>
+            <TooltipTrigger
+              delay={200}
+              closeDelay={80}
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label={
+                    prefs.notifyOnReview
+                      ? tk(lang, "Suara notifikasi aktif", "Completion chime enabled")
+                      : tk(lang, "Suara notifikasi mati", "Completion chime muted")
+                  }
+                  onClick={() => updatePrefs({ notifyOnReview: !prefs.notifyOnReview })}
+                />
+              }
+            >
+              {prefs.notifyOnReview ? (
+                <BellIcon aria-hidden="true" className="size-3.5 text-foreground" />
+              ) : (
+                <BellOffIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+              )}
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              {prefs.notifyOnReview
+                ? tk(lang, "Suara notifikasi aktif", "Completion chime enabled")
+                : tk(lang, "Suara notifikasi mati", "Completion chime muted")}
+            </TooltipPopup>
+          </Tooltip>
+
+          <div className="relative flex w-40 items-center sm:w-52">
+            <SearchIcon
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2.5 z-10 size-3.5 text-muted-foreground"
+            />
+            <Input
               ref={searchInputRef}
               type="search"
+              size="compact"
+              name="kanban-search"
+              autoComplete="off"
               value={search}
               onChange={(e) => setSearch(e.currentTarget.value)}
               aria-label={tk(
@@ -185,34 +233,17 @@ export function KanbanHeaderBar({
                 "Search threads, projects, or todos (/)",
               )}
               placeholder={tk(lang, "Cari thread, proyek…", "Search threads, projects…")}
-              className="h-7.5 w-40 rounded-lg border border-transparent bg-muted/50 pl-8 pr-2.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-border focus:bg-card sm:w-52"
+              className="[&_input]:pl-8"
             />
           </div>
 
-          <button
-            type="button"
+          <Button
+            size="xs"
+            variant="outline"
             onClick={cycleLang}
             aria-label={tk(lang, "Ganti bahasa ke English", "Switch language to Bahasa Indonesia")}
-            className="inline-flex h-7 items-center rounded-md border border-border/70 bg-muted/40 px-1.5 font-mono text-2xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             {lang.toUpperCase()}
-          </button>
-
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={
-              prefs.notifyOnReview
-                ? tk(lang, "Suara notifikasi aktif", "Completion chime enabled")
-                : tk(lang, "Suara notifikasi mati", "Completion chime muted")
-            }
-            onClick={() => updatePrefs({ notifyOnReview: !prefs.notifyOnReview })}
-          >
-            {prefs.notifyOnReview ? (
-              <BellIcon className="size-3.5 text-foreground" />
-            ) : (
-              <BellOffIcon className="size-3.5 text-muted-foreground" />
-            )}
           </Button>
 
           <Button
@@ -226,9 +257,18 @@ export function KanbanHeaderBar({
         </div>
       </WorkspacePageHeader>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-background/90 px-4 py-2 backdrop-blur-xs">
+      <div className="surface-glass flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex rounded-lg bg-muted/55 p-0.5 text-2xs">
+          <ToggleGroup
+            aria-label={tk(lang, "Cakupan thread", "Thread scope")}
+            variant="segmented"
+            size="segmented"
+            value={[prefs.scope]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next) updatePrefs({ scope: next as KanbanScopeFilter });
+            }}
+          >
             {(
               [
                 ["human", tk(lang, "Manual", "Manual")],
@@ -236,23 +276,13 @@ export function KanbanHeaderBar({
                 ["auto", tk(lang, "Otomatis", "Auto")],
               ] as const
             ).map(([scope, label]) => (
-              <button
-                key={scope}
-                type="button"
-                onClick={() => updatePrefs({ scope: scope as KanbanScopeFilter })}
-                className={cn(
-                  "rounded-md px-2 py-0.5 font-medium transition-all",
-                  prefs.scope === scope
-                    ? "bg-card text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
+              <Toggle key={scope} value={scope} className={KANBAN_TOGGLE_SM_CLASS}>
                 {label}
-              </button>
+              </Toggle>
             ))}
-          </div>
+          </ToggleGroup>
 
-          <div className="h-3.5 w-px bg-border/70" />
+          <div className="h-3.5 w-px bg-border" aria-hidden="true" />
 
           <div className="inline-flex items-center gap-0.5">
             <button
@@ -260,9 +290,10 @@ export function KanbanHeaderBar({
               onClick={() => updatePrefs({ envFilter: "ALL", projectFilter: "ALL" })}
               className={cn(
                 "rounded-md px-2 py-1 text-2xs transition-colors",
+                KANBAN_FOCUS_RING_CLASS,
                 prefs.envFilter === "ALL"
-                  ? "bg-primary/10 font-medium text-primary"
-                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  ? "bg-accent font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-accent/55 hover:text-foreground",
               )}
             >
               {tk(lang, "Semua host", "All hosts")}
@@ -281,12 +312,14 @@ export function KanbanHeaderBar({
                   }
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs transition-colors",
+                    KANBAN_FOCUS_RING_CLASS,
                     prefs.envFilter === env.environmentId
-                      ? "bg-primary/10 font-medium text-primary"
-                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                      ? "bg-accent font-medium text-foreground"
+                      : "text-muted-foreground hover:bg-accent/55 hover:text-foreground",
                   )}
                 >
                   <span
+                    aria-hidden="true"
                     className={cn(
                       "size-1.5 rounded-full",
                       env.connection.phase === "connected"
@@ -302,9 +335,10 @@ export function KanbanHeaderBar({
           </div>
 
           <select
+            aria-label={tk(lang, "Filter proyek", "Filter by project")}
             value={prefs.projectFilter}
             onChange={(e) => updatePrefs({ projectFilter: e.currentTarget.value })}
-            className="h-6.5 rounded-md border border-border/70 bg-muted/35 px-2 text-2xs text-foreground outline-none transition-colors hover:bg-muted/60"
+            className={cn("h-6.5 px-2 text-2xs", KANBAN_SELECT_CLASS)}
           >
             <option value="ALL">{tk(lang, "Semua proyek", "All projects")}</option>
             {activeProjects
@@ -313,7 +347,7 @@ export function KanbanHeaderBar({
               )
               .map((p) => (
                 <option key={p.key} value={p.key}>
-                  {`${p.project.title} · ${shortenHost(p.hostLabel)}`}
+                  {`${p.project.title} (${shortenHost(p.hostLabel)})`}
                 </option>
               ))}
           </select>
@@ -326,18 +360,22 @@ export function KanbanHeaderBar({
               <span
                 key={c.id}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-2xs transition-colors",
+                  "inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-2xs transition-colors",
                   active
-                    ? "bg-primary/12 text-foreground"
-                    : "bg-muted/50 text-muted-foreground hover:text-foreground",
+                    ? "border-border bg-accent text-foreground"
+                    : "border-transparent bg-muted/60 text-muted-foreground hover:text-foreground",
                 )}
               >
                 <button
                   type="button"
                   onClick={() => updatePrefs({ collectionFilter: active ? "ALL" : c.id })}
-                  className="inline-flex items-center gap-1"
+                  className={cn("inline-flex items-center gap-1 rounded-sm", KANBAN_FOCUS_RING_CLASS)}
                 >
-                  <span className="size-1.5 rounded-full" style={{ backgroundColor: c.color }} />
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full"
+                    style={{ backgroundColor: c.color }}
+                  />
                   <span className="font-medium">{c.name}</span>
                   <span className="tabular-nums opacity-65">{c.threadKeys.length}</span>
                 </button>
@@ -345,7 +383,10 @@ export function KanbanHeaderBar({
                   type="button"
                   aria-label={tk(lang, "Ganti status grup", "Cycle collection status")}
                   onClick={() => onCycleCollectionStatus(c.id)}
-                  className="rounded bg-background/70 px-1 text-2xs hover:text-foreground"
+                  className={cn(
+                    "rounded-sm bg-background/80 px-1 text-2xs hover:text-foreground",
+                    KANBAN_FOCUS_RING_CLASS,
+                  )}
                 >
                   {collectionStatusLabel(c.status, lang)}
                 </button>
@@ -353,9 +394,9 @@ export function KanbanHeaderBar({
                   type="button"
                   aria-label={tk(lang, "Hapus grup", "Delete collection")}
                   onClick={() => onDeleteCollection(c.id)}
-                  className="opacity-55 hover:opacity-100"
+                  className={cn("rounded-sm opacity-60 hover:opacity-100", KANBAN_FOCUS_RING_CLASS)}
                 >
-                  <XIcon className="size-2.5" />
+                  <XIcon aria-hidden="true" className="size-2.5" />
                 </button>
               </span>
             );
@@ -363,98 +404,83 @@ export function KanbanHeaderBar({
 
           {addingCollection ? (
             <div className="inline-flex items-center gap-1">
-              <input
-                type="text"
-                autoFocus
-                value={colName}
-                onChange={(e) => setColName(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") onCreateCollection();
-                  if (e.key === "Escape") setAddingCollection(false);
-                }}
-                placeholder={tk(lang, "Nama grup, mis. Backlog", "Tag name, e.g. Sprint 1")}
-                className="h-6.5 w-32 rounded-md border border-ring bg-card px-2 text-2xs outline-none"
-              />
+              <div className="w-36">
+                <Input
+                  type="text"
+                  size="compact"
+                  autoFocus
+                  aria-label={tk(lang, "Nama grup baru", "New tag name")}
+                  value={colName}
+                  onChange={(e) => setColName(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") onCreateCollection();
+                    if (e.key === "Escape") setAddingCollection(false);
+                  }}
+                  placeholder={tk(lang, "Nama grup…", "Tag name…")}
+                />
+              </div>
               <Button size="xs" onClick={onCreateCollection}>
                 {tk(lang, "Simpan", "Save")}
               </Button>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => setAddingCollection(true)}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-            >
-              <TagIcon className="size-2.5" />
+            <Button size="xs" variant="ghost-muted" onClick={() => setAddingCollection(true)}>
+              <TagIcon aria-hidden="true" className="size-3" />
               {tk(lang, "Grup", "Tag")}
-            </button>
+            </Button>
           )}
 
-          <button
-            type="button"
+          <Button
+            size="xs"
+            variant={prefs.hideStale48h ? "secondary" : "ghost-muted"}
             onClick={() => updatePrefs({ hideStale48h: !prefs.hideStale48h })}
-            className={cn(
-              "rounded-md px-2 py-1 text-2xs transition-colors",
-              prefs.hideStale48h
-                ? "bg-primary/10 font-medium text-primary"
-                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-            )}
           >
             {prefs.hideStale48h
               ? tk(lang, "Aktif 48j", "Active 48h")
               : tk(lang, "Semua umur", "All ages")}
-          </button>
+          </Button>
 
           {prefs.view === "board" ? (
-            <button
-              type="button"
+            <Button
+              size="xs"
+              variant={focusMode ? "secondary" : "ghost-muted"}
               onClick={() => updatePrefs({ focusMode: !focusMode })}
               aria-label={tk(
                 lang,
                 "Mode fokus: hanya tampilkan kolom Berjalan dan Perlu Ditinjau",
                 "Focus mode: show only Running and Needs Review columns",
               )}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs transition-colors",
-                focusMode
-                  ? "bg-primary/12 font-medium text-primary"
-                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-              )}
             >
-              <FocusIcon className="size-3" />
+              <FocusIcon aria-hidden="true" className="size-3" />
               {tk(lang, "Fokus", "Focus")}
-            </button>
+            </Button>
           ) : null}
 
           {prefs.view === "pipeline" && onOpenManagePipelineColumns ? (
-            <button
-              type="button"
-              onClick={onOpenManagePipelineColumns}
-              className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/50 px-2 py-1 text-2xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
-            >
-              <SlidersHorizontalIcon className="size-3" />
+            <Button size="xs" variant="outline" onClick={onOpenManagePipelineColumns}>
+              <SlidersHorizontalIcon aria-hidden="true" className="size-3" />
               <span>{tk(lang, "Kelola kolom", "Manage columns")}</span>
               {hiddenPipelineThreadCount > 0 ? (
-                <span className="rounded bg-warning/15 px-1 py-0 text-[10px] font-semibold text-warning tabular-nums">
+                <Badge variant="warning" size="sm" className="ml-0.5 tabular-nums">
                   {hiddenPipelineThreadCount}
-                </span>
+                </Badge>
               ) : null}
-            </button>
+            </Button>
           ) : null}
 
           {(prefs.view === "board" || prefs.view === "pipeline") &&
           !focusMode &&
           !prefs.showTodoColumn ? (
-            <button
-              type="button"
+            <Button
+              size="xs"
+              variant="secondary"
               onClick={() => updatePrefs({ showTodoColumn: true })}
-              className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-2 py-1 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
             >
-              <PanelLeftOpenIcon className="size-3" />
+              <PanelLeftOpenIcon aria-hidden="true" className="size-3" />
               {todoCollapsedCount > 0
                 ? tk(lang, `Todo (${todoCollapsedCount})`, `Todo (${todoCollapsedCount})`)
                 : tk(lang, "Tampilkan Todo", "Show Todo")}
-            </button>
+            </Button>
           ) : null}
         </div>
       </div>

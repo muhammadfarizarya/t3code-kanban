@@ -11,10 +11,12 @@ import { useVisibleThreadShells } from "../../state/entities";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
+import { Badge } from "../ui/badge";
 import { useSidebarMobile } from "../ui/sidebar";
 import { tk, useKanbanLang } from "./kanbanI18n";
 import { loadKanbanPrefs, subscribeKanbanPrefsChanged } from "./kanbanStorage";
 import { classifyThreadAttention, isAutomatedThread } from "./kanbanTypes";
+import { KANBAN_FOCUS_RING_CLASS } from "./kanbanUiClasses";
 
 export const SidebarKanbanEntry = memo(function SidebarKanbanEntry() {
   const [prefs, setPrefs] = useState(loadKanbanPrefs);
@@ -68,9 +70,10 @@ export const SidebarKanbanEntry = memo(function SidebarKanbanEntry() {
       onClick={handleClick}
       data-slot="sidebar-kanban-entry"
       className={cn(
-        "mt-1.5 flex h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-sm font-medium transition-colors",
+        "mt-1.5 flex h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-sm font-medium transition-[background-color,color]",
+        KANBAN_FOCUS_RING_CLASS,
         isActive
-          ? "bg-sidebar-row-active text-sidebar-foreground shadow-xs"
+          ? "bg-sidebar-row-active text-sidebar-foreground shadow-xs/5"
           : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
       )}
     >
@@ -78,17 +81,17 @@ export const SidebarKanbanEntry = memo(function SidebarKanbanEntry() {
         <KanbanSquareIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <span className="truncate">{tk(lang, "Papan Kanban", "Kanban Board")}</span>
       </span>
-      <span className="flex shrink-0 items-center gap-1 text-2xs tabular-nums">
+      <span className="flex shrink-0 items-center gap-1 tabular-nums">
         {runningCount > 0 ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-info/15 px-1.5 py-0.5 font-medium text-info">
-            <span className="size-1.5 animate-pulse rounded-full bg-info" />
+          <Badge variant="info" size="sm" className="gap-1 tabular-nums">
+            <span className="size-1.5 animate-status-pulse rounded-full bg-info" />
             {runningCount}
-          </span>
+          </Badge>
         ) : null}
         {attentionCount > 0 ? (
-          <span className="rounded-full bg-warning/15 px-1.5 py-0.5 font-medium text-warning">
+          <Badge variant="warning" size="sm" className="tabular-nums">
             {attentionCount}
-          </span>
+          </Badge>
         ) : null}
       </span>
     </button>

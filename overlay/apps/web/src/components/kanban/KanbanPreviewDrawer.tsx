@@ -9,12 +9,17 @@ import {
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
@@ -22,7 +27,10 @@ import {
 import { shouldShowLoadEarlierControl } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import type { AssetResource } from "@t3tools/contracts/assets";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RunId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadContextRecord } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import type {
@@ -30,7 +38,14 @@ import type {
   ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
+import {
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t3tools/shared/assistantCitations";
+import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import * as Option from "effect/Option";
+import { useMessages } from "gt-react";
 import {
   AlertTriangleIcon,
   ArchiveIcon,
@@ -47,12 +62,17 @@ import {
   GitBranchIcon,
   ListChecksIcon,
   Loader2Icon,
+  MessageSquareIcon,
+  MessageSquarePlusIcon,
   PencilIcon,
+  QuoteIcon,
   TerminalSquareIcon,
+  Trash2Icon,
   WorkflowIcon,
   ZapIcon,
   PinIcon,
   PlayIcon,
+  PlusIcon,
   RotateCcwIcon,
   SendHorizontalIcon,
   ShieldCheckIcon,
@@ -78,12 +98,24 @@ import {
   derivePendingUserInputs,
   derivePhase,
 } from "~/session-logic";
+import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { formatAssistantCitationForComposer } from "../../composer-logic";
+import { requestConfirmDialog } from "../../confirmDialog";
+import { useClientSettings } from "../../hooks/useSettings";
+import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
-import { useThreadHistory, useThreadWorkspace } from "../../state/entities";
+import {
+  useQuietThreadShell,
+  useQuietThreadShells,
+  useThreadHistory,
+  useThreadWorkspace,
+} from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -94,11 +126,13 @@ import {
   DEFAULT_RUNTIME_MODE,
 } from "../../types";
 import { ComposerPendingUserInputPanel } from "../chat/ComposerPendingUserInputPanel";
+import { referencedThreadContexts } from "../chat/composerSend.logic";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "../chat/ExpandedImageDialog";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
 import { ThreadVisitWatermark } from "../chat/ThreadVisitWatermark";
 import { ScrollToEndButton } from "../chat/TimelineOverlays";
 import type { TurnItemSource } from "../chat/timelineRowContext";
+import { useSideChat } from "../chat/useSideChat";
 import { useTimelineFollow } from "../chat/useTimelineFollow";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import GitActionsControl from "../GitActionsControl";
@@ -145,7 +179,7 @@ import {
   getNextPipelineStage,
   stageLabel,
 } from "./kanbanThreebot";
-import { formatModelTag } from "./kanbanTypes";
+import { formatAge, formatModelTag } from "./kanbanTypes";
 import { KanbanVoiceButton } from "./KanbanVoiceButton";
 
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
@@ -212,6 +246,18 @@ const NO_TURN_DIFFS: ReadonlyArray<never> = [];
 const NO_PENDING_APPROVALS: ReturnType<typeof derivePendingApprovals> = [];
 const ignore = () => {};
 
+interface PendingCitation {
+  readonly id: string;
+  readonly citation: AssistantCitation;
+  readonly comment: string;
+}
+
+const modalCitationDrafts = new Map<string, readonly PendingCitation[]>();
+
+function citationIdentityKey(citation: AssistantCitation): string {
+  return `${citation.messageId}:${citation.start}:${citation.end}:${citation.text}`;
+}
+
 function KanbanNativeTimeline({
   itemKey,
   environmentId,
@@ -224,6 +270,8 @@ function KanbanNativeTimeline({
   respondingRequestIds,
   onRespondToApproval,
   onFileOpen,
+  onCiteAssistantText,
+  onAskAssistantTextInSideChat,
 }: {
   readonly itemKey: string;
   readonly environmentId: EnvironmentId;
@@ -240,6 +288,8 @@ function KanbanNativeTimeline({
     feedback?: string,
   ) => Promise<unknown>;
   readonly onFileOpen: (file: ChatFileAttachment) => void;
+  readonly onCiteAssistantText?: (citation: AssistantCitation) => boolean;
+  readonly onAskAssistantTextInSideChat?: (citation: AssistantCitation) => boolean;
 }) {
   const listRef = useRef<LegendListRef | null>(null);
   const { resolvedTheme } = useTheme();
@@ -355,6 +405,8 @@ function KanbanNativeTimeline({
         pendingApprovals={pendingApprovals}
         respondingRequestIds={respondingRequestIds}
         onRespondToApproval={onRespondToApproval}
+        {...(onCiteAssistantText ? { onCiteAssistantText } : {})}
+        {...(onAskAssistantTextInSideChat ? { onAskAssistantTextInSideChat } : {})}
         activeThreadEnvironmentId={environmentId}
         markdownCwd={workspaceRoot ?? undefined}
         resolvedTheme={resolvedTheme}
@@ -379,6 +431,156 @@ function KanbanNativeTimeline({
         />
       ) : null}
       <ExpandedImageDialogHost threadKey={itemKey} />
+    </div>
+  );
+}
+
+function KanbanSideChatPane({
+  lang,
+  environmentId,
+  sideThreadId,
+  workspaceRoot,
+  modelSelection,
+  runtimeMode,
+  onFileOpen,
+}: {
+  readonly lang: KanbanLang;
+  readonly environmentId: EnvironmentId;
+  readonly sideThreadId: EnvironmentThreadShell["id"];
+  readonly workspaceRoot: string | null;
+  readonly modelSelection: ModelSelection | null;
+  readonly runtimeMode: RuntimeMode;
+  readonly onFileOpen: (file: ChatFileAttachment) => void;
+}) {
+  const sideThreadRef = scopeThreadRef(environmentId, sideThreadId);
+  const sideItemKey = `${environmentId}:${sideThreadId}`;
+  const threadState = useEnvironmentThread(environmentId, sideThreadId);
+  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn);
+  const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn);
+  const [draft, setDraftState] = useState(
+    () => useComposerDraftStore.getState().getComposerDraft(sideThreadRef)?.prompt ?? "",
+  );
+  const setDraft = (next: string) => {
+    setDraftState(next);
+    useComposerDraftStore.getState().setPrompt(sideThreadRef, next);
+  };
+  const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
+  const [scrollTrigger, setScrollTrigger] = useState(0);
+
+  const projection = Option.getOrUndefined(threadState.data) ?? null;
+  const isWorking = projection
+    ? derivePhase(deriveThreadStructureRuntime(projection)) === "running" ||
+      deriveRunlessWorkStartedAt(projection) !== null
+    : false;
+  const [turnItemSource] = useState<TurnItemSource>(() => ({
+    detail: (input) => orchestrationEnvironment.turnItem({ environmentId, input }),
+  }));
+
+  const handleSend = async () => {
+    const text = draft.trim();
+    if (!text) return;
+    const messageId = newMessageId();
+    const nowIso = new Date().toISOString();
+    setDraft("");
+    setOptimisticMessages((prev) => [
+      ...prev,
+      {
+        id: messageId,
+        role: "user",
+        text,
+        runId: null,
+        streaming: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ]);
+    setScrollTrigger((n) => n + 1);
+    const result = await startThreadTurn({
+      environmentId,
+      input: {
+        threadId: sideThreadId,
+        message: { messageId, role: "user", text, attachments: [] },
+        ...(modelSelection ? { modelSelection } : {}),
+        runtimeMode,
+        interactionMode: "default",
+        dispatchMode: "auto",
+      },
+    });
+    if (result._tag === "Failure") {
+      setOptimisticMessages((prev) => prev.filter((m) => m.id !== messageId));
+      setDraft(text);
+    }
+  };
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-background">
+      <div
+        data-chat-canvas
+        className="flex min-h-0 flex-1 flex-col bg-background [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
+      >
+        {projection ? (
+          <KanbanNativeTimeline
+            itemKey={sideItemKey}
+            environmentId={environmentId}
+            workspaceRoot={workspaceRoot}
+            projection={projection}
+            turnItemSource={turnItemSource}
+            optimisticMessages={optimisticMessages}
+            scrollTrigger={scrollTrigger}
+            historyControls={undefined}
+            respondingRequestIds={[]}
+            onRespondToApproval={async () => undefined}
+            onFileOpen={onFileOpen}
+          />
+        ) : (
+          <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+            <Loader2Icon className="size-4 animate-spin text-primary" />
+            <span>{tk(lang, "Memuat side chat…", "Loading side chat…")}</span>
+          </div>
+        )}
+      </div>
+      <div className="shrink-0 border-t border-border/55 bg-card px-3 py-2.5">
+        <div className="flex flex-col gap-1.5 rounded-lg border border-input bg-background px-2.5 py-2 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20 dark:bg-input/32">
+          <textarea
+            rows={2}
+            value={draft}
+            onChange={(e) => setDraft(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void handleSend();
+              }
+            }}
+            placeholder={tk(
+              lang,
+              "Lanjutkan side chat (/btw)…",
+              "Follow up in side chat (/btw)…",
+            )}
+            className="min-h-8 max-h-28 w-full resize-none bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/65"
+          />
+          <div className="flex items-center justify-end gap-1.5">
+            {isWorking ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                  void interruptThreadTurn({
+                    environmentId,
+                    input: { threadId: sideThreadId },
+                  })
+                }
+              >
+                <SquareIcon className="size-3" />
+                {tk(lang, "Stop", "Stop")}
+              </Button>
+            ) : null}
+            <Button size="xs" disabled={!draft.trim()} onClick={() => void handleSend()}>
+              <SendHorizontalIcon className="size-3" />
+              {tk(lang, "Kirim", "Send")}
+            </Button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -462,9 +664,17 @@ export function KanbanPreviewDrawer({
   const splitBodyRef = useRef<HTMLDivElement | null>(null);
   const activeFileSurface =
     activeRightSurface && activeRightSurface.kind === "file" ? activeRightSurface : null;
+  const activeSideChatSurface =
+    activeRightSurface && activeRightSurface.kind === "thread" ? activeRightSurface : null;
   const showFileSplitPane = activeFileSurface !== null && rightPanelRevision > dismissedPanelRev;
+  const showSideChatSplitPane =
+    activeSideChatSurface !== null && rightPanelRevision > dismissedPanelRev;
   const showAnySplitPane =
-    showFileSplitPane || showDiffSplitPane || showFilesSplitPane || showTerminalSplitPane;
+    showFileSplitPane ||
+    showSideChatSplitPane ||
+    showDiffSplitPane ||
+    showFilesSplitPane ||
+    showTerminalSplitPane;
 
   const ensurePanelTerminalOpen = () => {
     if (activeTerminalSurface) return;
@@ -536,6 +746,157 @@ export function KanbanPreviewDrawer({
   const [replyText, setReplyTextState] = useState(
     () => useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "",
   );
+  const [pendingCitations, setPendingCitations] = useState<readonly PendingCitation[]>(
+    () => modalCitationDrafts.get(item.key) ?? [],
+  );
+  const [pendingThreadContexts, setPendingThreadContexts] = useState<
+    readonly ThreadContextRecord[]
+  >(() => useComposerDraftStore.getState().getComposerDraft(threadRef)?.threadContexts ?? []);
+  const m = useMessages();
+  const canOperateEnv = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
+  const deleteThreadCmd = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
+  const [deletingSideChat, setDeletingSideChat] = useState(false);
+  const [sideChatsListOpen, setSideChatsListOpen] = useState(false);
+  const allThreadShells = useQuietThreadShells(true);
+  const activeSideChatRef =
+    activeSideChatSurface !== null
+      ? scopeThreadRef(environmentId, activeSideChatSurface.threadId)
+      : null;
+  const activeSideChatShell = useQuietThreadShell(activeSideChatRef);
+  const canAddSideChatToChat =
+    activeSideChatShell !== null && activeSideChatShell.latestUserMessageAt !== null;
+  const pendingCitationsRef = useRef<readonly PendingCitation[]>(pendingCitations);
+  pendingCitationsRef.current = pendingCitations;
+  const citationInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const updatePendingCitations = (
+    updater: (prev: readonly PendingCitation[]) => readonly PendingCitation[],
+  ) => {
+    setPendingCitations((prev) => {
+      const next = updater(prev);
+      pendingCitationsRef.current = next;
+      if (next.length > 0) modalCitationDrafts.set(item.key, next);
+      else modalCitationDrafts.delete(item.key);
+      return next;
+    });
+  };
+  const handleCiteAssistantText = useStableCallback((citation: AssistantCitation): boolean => {
+    const key = citationIdentityKey(citation);
+    const existing = pendingCitationsRef.current.find((c) => citationIdentityKey(c.citation) === key);
+    if (existing) {
+      window.setTimeout(() => citationInputRefs.current.get(existing.id)?.focus(), 0);
+      return true;
+    }
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    updatePendingCitations((prev) => [...prev, { id, citation, comment: "" }]);
+    window.setTimeout(() => citationInputRefs.current.get(id)?.focus(), 0);
+    return true;
+  });
+  const handleRemoveThreadContext = (contextId: ThreadContextRecord["contextId"]) => {
+    const remaining = pendingThreadContexts.filter((entry) => entry.contextId !== contextId);
+    useComposerDraftStore.getState().setThreadContexts(threadRef, remaining);
+    const nextDraft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+    setReplyTextState(nextDraft?.prompt ?? "");
+    setPendingThreadContexts(nextDraft?.threadContexts ?? []);
+  };
+  const handleAddSideChatToChat = () => {
+    if (!activeSideChatRef || !activeSideChatShell || !canAddSideChatToChat) return;
+    useComposerDraftStore
+      .getState()
+      .addThreadContexts(
+        threadRef,
+        [threadContextRecord(activeSideChatRef, activeSideChatShell.title)],
+        { insertAtCaret: false },
+      );
+    const nextDraft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+    setReplyTextState(nextDraft?.prompt ?? "");
+    setPendingThreadContexts(nextDraft?.threadContexts ?? []);
+    window.setTimeout(() => textareaRef.current?.focus(), 0);
+    toastManager.add({
+      type: "success",
+      title: tk(lang, "Ditambahkan ke chat utama", "Added to main chat"),
+    });
+  };
+  const deleteSideChatById = async (
+    targetThreadId: EnvironmentThreadShell["id"],
+    targetTitle: string,
+  ) => {
+    if (!canOperateEnv || deletingSideChat) return;
+    if (confirmThreadDelete) {
+      const promptText = [
+        tk(lang, `Hapus side chat "${targetTitle}"?`, `Delete side chat "${targetTitle}"?`),
+        tk(
+          lang,
+          "Riwayat percakapan side chat ini akan dihapus permanen.",
+          "This permanently clears its conversation history.",
+        ),
+      ].join("\n");
+      const dialogResult = requestConfirmDialog(promptText, { variant: "destructive" });
+      const confirmed = dialogResult
+        ? await dialogResult
+        : typeof window !== "undefined"
+          ? window.confirm(promptText)
+          : false;
+      if (!confirmed) return;
+    }
+    setDeletingSideChat(true);
+    const result = await deleteThreadCmd({
+      environmentId,
+      input: { threadId: targetThreadId },
+    });
+    setDeletingSideChat(false);
+    if (result._tag === "Success") {
+      const targetRef = scopeThreadRef(environmentId, targetThreadId);
+      releaseComposerDraftUploads(targetRef);
+      useComposerDraftStore.getState().clearDraftThread(targetRef);
+      const currentContexts =
+        useComposerDraftStore.getState().getComposerDraft(threadRef)?.threadContexts ?? [];
+      const filteredContexts = currentContexts.filter(
+        (record) => record.threadId !== targetThreadId,
+      );
+      if (filteredContexts.length !== currentContexts.length) {
+        useComposerDraftStore.getState().setThreadContexts(threadRef, filteredContexts);
+        const nextDraft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+        setReplyTextState(nextDraft?.prompt ?? "");
+        setPendingThreadContexts(nextDraft?.threadContexts ?? []);
+      }
+      const panelState = selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        threadRef,
+      );
+      const matchingSurface = panelState.surfaces.find(
+        (s) => s.kind === "thread" && s.threadId === targetThreadId,
+      );
+      if (matchingSurface) {
+        useRightPanelStore.getState().closeSurface(threadRef, matchingSurface.id);
+        useClosedViewStore.getState().forget({
+          kind: "panel-tab",
+          threadRef,
+          surface: matchingSurface,
+        });
+      }
+      if (activeSideChatSurface?.threadId === targetThreadId) {
+        setDismissedPanelRev(
+          useRightPanelStore.getState().userActionRevisionByThreadKey[item.key] ?? 0,
+        );
+      }
+      toastManager.add({
+        type: "success",
+        title: tk(lang, "Side chat dihapus", "Side chat deleted"),
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Gagal menghapus side chat", "Could not delete the side chat"),
+        description: thrownErrorMessage(error, m),
+      });
+    }
+  };
+  const handleDeleteSideChat = async () => {
+    if (!activeSideChatSurface || !activeSideChatShell) return;
+    await deleteSideChatById(activeSideChatSurface.threadId, activeSideChatShell.title);
+  };
   const setReplyText = (next: string | ((prev: string) => string)) => {
     setReplyTextState((prev) => {
       const resolved = typeof next === "function" ? next(prev) : next;
@@ -561,6 +922,77 @@ export function KanbanPreviewDrawer({
   const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
   const [localSentPrompts, setLocalSentPrompts] = useState<readonly string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number | null>(null);
+  const sideChatsOffered =
+    item.thread.lineage?.sideChat !== true &&
+    item.thread.lineage?.relationshipToParent !== "subagent" &&
+    serverConfig?.environment.capabilities.sideChats === true;
+  const threadFamilyQuery = useEnvironmentQuery(
+    sideChatsOffered && sideChatsListOpen
+      ? orchestrationEnvironment.threadFamily({
+          environmentId,
+          input: { threadId },
+        })
+      : null,
+  );
+  const sideChatSummariesMap = new Map<
+    EnvironmentThreadShell["id"],
+    {
+      readonly id: EnvironmentThreadShell["id"];
+      readonly title: string;
+      readonly updatedAt: string;
+      readonly isWorking: boolean;
+    }
+  >();
+  for (const shell of allThreadShells) {
+    if (
+      shell.environmentId === environmentId &&
+      shell.deletedAt == null &&
+      shell.lineage?.sideChat === true &&
+      shell.lineage?.parentThreadId === threadId
+    ) {
+      sideChatSummariesMap.set(shell.id, {
+        id: shell.id,
+        title: shell.title,
+        updatedAt: shell.updatedAt,
+        isWorking: isThreadWorking(shell),
+      });
+    }
+  }
+  for (const fam of threadFamilyQuery.data?.threads ?? []) {
+    if (
+      fam.deletedAt == null &&
+      fam.lineage?.sideChat === true &&
+      fam.lineage?.parentThreadId === threadId &&
+      !sideChatSummariesMap.has(fam.id)
+    ) {
+      sideChatSummariesMap.set(fam.id, {
+        id: fam.id,
+        title: fam.title,
+        updatedAt: fam.updatedAt,
+        isWorking: false,
+      });
+    }
+  }
+  const sideChatList = [...sideChatSummariesMap.values()].toSorted((a, b) =>
+    (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
+  );
+  const sideChat = useSideChat({
+    threadRef: sideChatsOffered ? threadRef : null,
+    readSettings: () => ({
+      runtimeMode,
+      modelSelection: selectedModel ?? undefined,
+    }),
+    onError: (message) => {
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Side chat gagal", "Side chat failed"),
+        description: message,
+      });
+    },
+  });
+  const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
+    sideChat.openDraft(formatAssistantCitationForComposer(citation)),
+  );
   const [scrollTrigger, setScrollTrigger] = useState(0);
   const [respondingRequestIds, setRespondingRequestIds] = useState<readonly RuntimeRequestId[]>([]);
   const [respondingUserInputIds, setRespondingUserInputIds] = useState<RuntimeRequestId[]>([]);
@@ -781,11 +1213,110 @@ export function KanbanPreviewDrawer({
   const handleSendReply = async (mode: "auto" | "queue" = "auto") => {
     const text = replyText.trim();
     const staged = replyAttachments;
-    if (!text && staged.length === 0) return;
+    const citations = pendingCitationsRef.current;
+    const attachedThreadContexts = referencedThreadContexts({
+      prompt: text,
+      threadContexts: pendingThreadContexts,
+    });
+    if (!text && staged.length === 0 && citations.length === 0 && attachedThreadContexts.length === 0) {
+      return;
+    }
 
     const messageId = newMessageId();
+    const sideChatCommand = parseSideChatCommand(text);
+    if (sideChatCommand !== null && citations.length === 0 && pendingThreadContexts.length === 0) {
+      if (!sideChat.available) {
+        toastManager.add({
+          type: "error",
+          title: tk(lang, "Side chat tidak tersedia", "Side chat unavailable"),
+          description: tk(
+            lang,
+            "Server ini atau tipe thread ini belum mendukung /btw.",
+            "This server or thread does not support /btw.",
+          ),
+        });
+        return;
+      }
+      setReplyText("");
+      setHistoryCursor(null);
+      attachmentsRef.current = [];
+      setReplyAttachments([]);
+      clearModalAttachmentDraft(item.key);
+      if (staged.length > 0) setUploadingCount((c) => c + 1);
+      try {
+        const uploadedAttachments = await uploadKanbanAttachmentsForTurn(
+          environmentId,
+          staged,
+          lang,
+        );
+        const sidePrompt = sideChatCommand.prompt.trim();
+        const ok =
+          sidePrompt || uploadedAttachments.length > 0
+            ? await sideChat.open({
+                text:
+                  sidePrompt ||
+                  tk(
+                    lang,
+                    "Silakan periksa gambar atau file terlampir.",
+                    "Please review the attached image or file.",
+                  ),
+                attachments: uploadedAttachments,
+                titleSeed: (sidePrompt || "Side chat").slice(0, 60),
+                draftAttachments: [],
+              })
+            : await sideChat.open();
+        if (ok) {
+          setShowDiffSplitPane(false);
+          setShowFilesSplitPane(false);
+          setShowTerminalSplitPane(false);
+          for (const att of staged) {
+            if (att.type === "image" && att.previewUrl.startsWith("blob:")) {
+              URL.revokeObjectURL(att.previewUrl);
+            }
+          }
+        } else {
+          setReplyText((curr) => (curr ? curr : text));
+          if (staged.length > 0) {
+            setReplyAttachments((curr) => {
+              const next = [...staged, ...curr];
+              attachmentsRef.current = next;
+              setModalAttachmentDraft(item.key, next);
+              return next;
+            });
+          }
+        }
+      } catch (err) {
+        setReplyText((curr) => (curr ? curr : text));
+        if (staged.length > 0) {
+          setReplyAttachments((curr) => {
+            const next = [...staged, ...curr];
+            attachmentsRef.current = next;
+            setModalAttachmentDraft(item.key, next);
+            return next;
+          });
+        }
+        toastManager.add({
+          type: "error",
+          title: tk(lang, "Gagal membuka side chat", "Could not start side chat"),
+          description:
+            err instanceof Error
+              ? err.message
+              : tk(lang, "Silakan coba lagi", "Please try again"),
+        });
+      } finally {
+        if (staged.length > 0) setUploadingCount((c) => Math.max(0, c - 1));
+      }
+      return;
+    }
+
+    const serializedCitations = citations
+      .map((c) =>
+        serializeAssistantCitation(withAssistantCitationComment(c.citation, c.comment)),
+      )
+      .join(" ");
+    const combinedText = [serializedCitations, text].filter(Boolean).join("\n\n");
     const effectiveText =
-      text ||
+      combinedText ||
       tk(
         lang,
         "Silakan periksa gambar atau file terlampir.",
@@ -797,6 +1328,13 @@ export function KanbanPreviewDrawer({
     setHistoryCursor(null);
     if (text) {
       setLocalSentPrompts((prev) => (prev[prev.length - 1] === text ? prev : [...prev, text]));
+    }
+    if (citations.length > 0) {
+      updatePendingCitations(() => []);
+    }
+    if (pendingThreadContexts.length > 0) {
+      useComposerDraftStore.getState().setThreadContexts(threadRef, []);
+      setPendingThreadContexts([]);
     }
     attachmentsRef.current = [];
     setReplyAttachments([]);
@@ -841,6 +1379,9 @@ export function KanbanPreviewDrawer({
             role: "user",
             text: effectiveText,
             attachments: uploadedAttachments,
+            ...(attachedThreadContexts.length > 0
+              ? { context: { version: 1 as const, records: attachedThreadContexts } }
+              : {}),
           },
           ...(selectedModel ? { modelSelection: selectedModel } : {}),
           runtimeMode,
@@ -851,6 +1392,17 @@ export function KanbanPreviewDrawer({
       if (result._tag === "Failure") {
         setOptimisticMessages((prev) => prev.filter((m) => m.id !== messageId));
         setReplyText((curr) => (curr ? curr : text));
+        if (citations.length > 0) {
+          updatePendingCitations((curr) => [...citations, ...curr]);
+        }
+        if (attachedThreadContexts.length > 0) {
+          useComposerDraftStore.getState().addThreadContexts(threadRef, attachedThreadContexts, {
+            insertAtCaret: false,
+          });
+          const restored = useComposerDraftStore.getState().getComposerDraft(threadRef);
+          setReplyTextState(restored?.prompt ?? "");
+          setPendingThreadContexts(restored?.threadContexts ?? []);
+        }
         if (staged.length > 0) {
           setReplyAttachments((curr) => {
             const next = [...staged, ...curr];
@@ -878,6 +1430,17 @@ export function KanbanPreviewDrawer({
     } catch (err) {
       setOptimisticMessages((prev) => prev.filter((m) => m.id !== messageId));
       setReplyText((curr) => (curr ? curr : text));
+      if (citations.length > 0) {
+        updatePendingCitations((curr) => [...citations, ...curr]);
+      }
+      if (attachedThreadContexts.length > 0) {
+        useComposerDraftStore.getState().addThreadContexts(threadRef, attachedThreadContexts, {
+          insertAtCaret: false,
+        });
+        const restored = useComposerDraftStore.getState().getComposerDraft(threadRef);
+        setReplyTextState(restored?.prompt ?? "");
+        setPendingThreadContexts(restored?.threadContexts ?? []);
+      }
       if (staged.length > 0) {
         setReplyAttachments((curr) => {
           const next = [...staged, ...curr];
@@ -1281,7 +1844,9 @@ export function KanbanPreviewDrawer({
                     }
                     aria-label={tk(lang, "Tampilkan/sembunyikan Git Diff", "Toggle Git Diff pane")}
                     onClick={() => {
-                      if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                      if (showFileSplitPane || showSideChatSplitPane) {
+                        setDismissedPanelRev(rightPanelRevision);
+                      }
                       setShowFilesSplitPane(false);
                       setShowTerminalSplitPane(false);
                       setShowDiffSplitPane((v) => !v);
@@ -1308,7 +1873,9 @@ export function KanbanPreviewDrawer({
                             "Toggle Files browser pane",
                           )}
                           onClick={() => {
-                            if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                            if (showFileSplitPane || showSideChatSplitPane) {
+                              setDismissedPanelRev(rightPanelRevision);
+                            }
                             setShowDiffSplitPane(false);
                             setShowTerminalSplitPane(false);
                             setShowFilesSplitPane((v) => !v);
@@ -1334,7 +1901,9 @@ export function KanbanPreviewDrawer({
                             "Toggle Terminal pane",
                           )}
                           onClick={() => {
-                            if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                            if (showFileSplitPane || showSideChatSplitPane) {
+                              setDismissedPanelRev(rightPanelRevision);
+                            }
                             setShowDiffSplitPane(false);
                             setShowFilesSplitPane(false);
                             const next = !showTerminalSplitPane;
@@ -1381,7 +1950,9 @@ export function KanbanPreviewDrawer({
                         workspaceMutationId={null}
                         activeThreadRef={threadRef}
                         onOpenChanges={() => {
-                          if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                          if (showFileSplitPane || showSideChatSplitPane) {
+                            setDismissedPanelRev(rightPanelRevision);
+                          }
                           setShowFilesSplitPane(false);
                           setShowTerminalSplitPane(false);
                           setShowDiffSplitPane(true);
@@ -1390,6 +1961,169 @@ export function KanbanPreviewDrawer({
                     </PopoverPopup>
                   </Popover>
                 </>
+              ) : null}
+              {sideChatsOffered ? (
+                <Popover open={sideChatsListOpen} onOpenChange={setSideChatsListOpen}>
+                  <Tooltip>
+                    <TooltipTrigger
+                      delay={200}
+                      closeDelay={80}
+                      render={
+                        <PopoverTrigger
+                          render={
+                            <Button
+                              size="icon-xs"
+                              variant={showSideChatSplitPane ? "secondary" : "ghost"}
+                              aria-label={tk(
+                                lang,
+                                "Daftar side chat (/btw)",
+                                "Side chats (/btw) list",
+                              )}
+                              className="relative"
+                            />
+                          }
+                        />
+                      }
+                    >
+                      <MessageSquareIcon aria-hidden="true" className="size-3.5" />
+                      {sideChatList.length > 0 ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-0.5 -right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 text-[9px] font-medium leading-none text-primary-foreground tabular-nums"
+                        >
+                          {sideChatList.length}
+                        </span>
+                      ) : null}
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom">
+                      {sideChatList.length > 0
+                        ? tk(
+                            lang,
+                            `Side chats (${sideChatList.length})`,
+                            `Side chats (${sideChatList.length})`,
+                          )
+                        : tk(lang, "Side chats (/btw)", "Side chats (/btw)")}
+                    </TooltipPopup>
+                  </Tooltip>
+                  <PopoverPopup side="bottom" align="end" width="sm" padding="compact">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2 border-b border-border/55 px-1 pb-1.5">
+                        <span className="text-xs font-medium text-foreground">
+                          {tk(lang, "Side chats (/btw)", "Side chats (/btw)")}
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={!sideChat.available}
+                          onClick={() => {
+                            setSideChatsListOpen(false);
+                            setShowDiffSplitPane(false);
+                            setShowFilesSplitPane(false);
+                            setShowTerminalSplitPane(false);
+                            void sideChat.open();
+                          }}
+                        >
+                          <PlusIcon aria-hidden="true" className="size-3" />
+                          {tk(lang, "Baru", "New")}
+                        </Button>
+                      </div>
+                      {sideChatList.length === 0 ? (
+                        <p className="px-1 py-3 text-center text-2xs text-muted-foreground">
+                          {threadFamilyQuery.isPending
+                            ? tk(lang, "Memuat side chat…", "Loading side chats…")
+                            : tk(
+                                lang,
+                                "Belum ada side chat. Ketik /btw di chat atau klik Baru.",
+                                "No side chats yet. Type /btw in chat or click New.",
+                              )}
+                        </p>
+                      ) : (
+                        <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
+                          {sideChatList.map((sc) => {
+                            const isActive =
+                              showSideChatSplitPane && activeSideChatSurface?.threadId === sc.id;
+                            const ageHours = Math.max(
+                              0,
+                              (Date.now() - Date.parse(sc.updatedAt)) / 3600000,
+                            );
+                            return (
+                              <div
+                                key={sc.id}
+                                className={cn(
+                                  "group/sc flex items-center gap-1 rounded-md px-1.5 py-1 text-xs transition-colors",
+                                  isActive
+                                    ? "bg-accent text-foreground"
+                                    : "text-foreground hover:bg-muted/70",
+                                )}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSideChatsListOpen(false);
+                                    setShowDiffSplitPane(false);
+                                    setShowFilesSplitPane(false);
+                                    setShowTerminalSplitPane(false);
+                                    useRightPanelStore.getState().openThread(threadRef, sc.id);
+                                  }}
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                                >
+                                  {sc.isWorking ? (
+                                    <Loader2Icon
+                                      aria-hidden="true"
+                                      className="size-3 shrink-0 animate-spin text-primary"
+                                    />
+                                  ) : (
+                                    <MessageSquareIcon
+                                      aria-hidden="true"
+                                      className="size-3 shrink-0 text-muted-foreground"
+                                    />
+                                  )}
+                                  <span className="min-w-0 flex-1 truncate font-medium">
+                                    {sc.title || tk(lang, "Side chat", "Side chat")}
+                                  </span>
+                                  <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                                    {formatAge(ageHours, lang)}
+                                  </span>
+                                </button>
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    delay={200}
+                                    closeDelay={80}
+                                    render={
+                                      <Button
+                                        size="icon-xs"
+                                        variant="ghost"
+                                        aria-label={tk(
+                                          lang,
+                                          `Hapus side chat ${sc.title}`,
+                                          `Delete side chat ${sc.title}`,
+                                        )}
+                                        disabled={!canOperateEnv || deletingSideChat}
+                                        onClick={() => {
+                                          setSideChatsListOpen(false);
+                                          void deleteSideChatById(
+                                            sc.id,
+                                            sc.title || tk(lang, "Side chat", "Side chat"),
+                                          );
+                                        }}
+                                        className="shrink-0 text-muted-foreground hover:bg-destructive/12 hover:text-destructive"
+                                      />
+                                    }
+                                  >
+                                    <Trash2Icon aria-hidden="true" className="size-3" />
+                                  </TooltipTrigger>
+                                  <TooltipPopup side="left">
+                                    {tk(lang, "Hapus permanen", "Delete permanently")}
+                                  </TooltipPopup>
+                                </Tooltip>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </PopoverPopup>
+                </Popover>
               ) : null}
               {item.column === "confirm" && onMarkViewedAndNext ? (
                 <Button
@@ -1664,6 +2398,10 @@ export function KanbanPreviewDrawer({
                   historyControls={threadHistoryControls}
                   respondingRequestIds={respondingRequestIds}
                   onRespondToApproval={handleRespondToApproval}
+                  onCiteAssistantText={handleCiteAssistantText}
+                  {...(sideChat.available
+                    ? { onAskAssistantTextInSideChat: askInSideChatStable }
+                    : {})}
                   onFileOpen={(attachment) => {
                     useRightPanelStore.getState().openAttachment(threadRef, attachment);
                   }}
@@ -1843,6 +2581,96 @@ export function KanbanPreviewDrawer({
                   dragOverReply ? "border-ring bg-accent/25 ring-2 ring-inset ring-ring/30" : "border-input",
                 )}
               >
+                {pendingThreadContexts.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {pendingThreadContexts.map((record) => (
+                      <span
+                        key={record.contextId}
+                        className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-1 text-2xs text-foreground"
+                      >
+                        <MessageSquareIcon
+                          aria-hidden="true"
+                          className="size-3 shrink-0 text-muted-foreground"
+                        />
+                        <span className="truncate">{record.title}</span>
+                        <button
+                          type="button"
+                          aria-label={tk(
+                            lang,
+                            `Hapus konteks ${record.title}`,
+                            `Remove context ${record.title}`,
+                          )}
+                          onClick={() => handleRemoveThreadContext(record.contextId)}
+                          className="shrink-0 rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          <XIcon aria-hidden="true" className="size-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+
+                {pendingCitations.length > 0 ? (
+                  <div className="flex flex-col gap-1.5">
+                    {pendingCitations.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="flex flex-col gap-1 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-2xs"
+                      >
+                        <div className="flex items-start gap-1.5">
+                          <QuoteIcon
+                            aria-hidden="true"
+                            className="mt-0.5 size-3 shrink-0 text-muted-foreground"
+                          />
+                          <p className="min-w-0 flex-1 line-clamp-2 italic text-muted-foreground">
+                            {entry.citation.text}
+                          </p>
+                          <button
+                            type="button"
+                            aria-label={tk(lang, "Hapus kutipan", "Remove quote")}
+                            onClick={() =>
+                              updatePendingCitations((prev) =>
+                                prev.filter((item) => item.id !== entry.id),
+                              )
+                            }
+                            className="shrink-0 rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                          >
+                            <XIcon aria-hidden="true" className="size-3" />
+                          </button>
+                        </div>
+                        <input
+                          ref={(el) => {
+                            if (el) citationInputRefs.current.set(entry.id, el);
+                            else citationInputRefs.current.delete(entry.id);
+                          }}
+                          type="text"
+                          value={entry.comment}
+                          onChange={(e) => {
+                            const val = e.currentTarget.value;
+                            updatePendingCitations((prev) =>
+                              prev.map((item) =>
+                                item.id === entry.id ? { ...item, comment: val } : item,
+                              ),
+                            );
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                              e.preventDefault();
+                              void handleSendReply("auto");
+                            }
+                          }}
+                          placeholder={tk(
+                            lang,
+                            "Komentar untuk kutipan ini (opsional)…",
+                            "Comment on this quote (optional)…",
+                          )}
+                          className="w-full rounded-sm border border-input/70 bg-background px-2 py-1 text-2xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring dark:bg-input/32"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
                 {replyAttachments.length > 0 ? (
                   <KanbanAttachmentTray
                     lang={lang}
@@ -1867,6 +2695,7 @@ export function KanbanPreviewDrawer({
                   cwd={item.workspaceRoot}
                   modelSelection={selectedModel}
                   threebotSkills={threebotSkills}
+                  enableSideChatCommands={sideChat.available}
                   menuPlacement="top"
                   onPaste={(e) => {
                     const files = extractClipboardFiles(e.clipboardData);
@@ -2039,7 +2868,12 @@ export function KanbanPreviewDrawer({
                       <Button
                         size="xs"
                         variant="outline"
-                        disabled={!replyText.trim() && replyAttachments.length === 0}
+                        disabled={
+                          !replyText.trim() &&
+                          replyAttachments.length === 0 &&
+                          pendingCitations.length === 0 &&
+                          pendingThreadContexts.length === 0
+                        }
                         onClick={() => void handleSendReply("queue")}
                       >
                         {tk(lang, "Antre", "Queue")}
@@ -2047,7 +2881,12 @@ export function KanbanPreviewDrawer({
                     ) : null}
                     <Button
                       size="xs"
-                      disabled={!replyText.trim() && replyAttachments.length === 0}
+                      disabled={
+                        !replyText.trim() &&
+                        replyAttachments.length === 0 &&
+                        pendingCitations.length === 0 &&
+                        pendingThreadContexts.length === 0
+                      }
                       onClick={() => void handleSendReply("auto")}
                     >
                       <SendHorizontalIcon className="size-3.5" />
@@ -2081,11 +2920,21 @@ export function KanbanPreviewDrawer({
                         ? (activeFileSurface.attachment?.name ??
                           activeFileSurface.relativePath ??
                           tk(lang, "Pratinjau file", "File preview"))
-                        : showTerminalSplitPane
-                          ? tk(lang, "Terminal", "Terminal")
-                          : showFilesSplitPane
-                            ? tk(lang, "Files proyek", "Project files")
-                            : tk(lang, "Perubahan (Git Diff)", "Changes (Git Diff)")}
+                        : showSideChatSplitPane
+                          ? (
+                              <span className="inline-flex min-w-0 items-center gap-1.5">
+                                <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                                <span className="truncate">
+                                  {activeSideChatShell?.title ??
+                                    tk(lang, "Side chat (/btw)", "Side chat (/btw)")}
+                                </span>
+                              </span>
+                            )
+                          : showTerminalSplitPane
+                            ? tk(lang, "Terminal", "Terminal")
+                            : showFilesSplitPane
+                              ? tk(lang, "Files proyek", "Project files")
+                              : tk(lang, "Perubahan (Git Diff)", "Changes (Git Diff)")}
                     </span>
                     {(showFilesSplitPane || showFileSplitPane) && item.workspaceRoot ? (
                       <>
@@ -2140,19 +2989,104 @@ export function KanbanPreviewDrawer({
                       </>
                     ) : null}
                   </div>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={tk(lang, "Tutup panel samping", "Close split pane")}
-                    onClick={() => {
-                      if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
-                      setShowDiffSplitPane(false);
-                      setShowFilesSplitPane(false);
-                      setShowTerminalSplitPane(false);
-                    }}
-                  >
-                    <XIcon className="size-3.5" />
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {showSideChatSplitPane && activeSideChatSurface ? (
+                      <>
+                        <Tooltip>
+                          <TooltipTrigger
+                            delay={200}
+                            closeDelay={80}
+                            render={
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                aria-disabled={!canAddSideChatToChat || undefined}
+                                onClick={handleAddSideChatToChat}
+                              />
+                            }
+                          >
+                            <MessageSquarePlusIcon aria-hidden="true" className="size-3.5" />
+                            {tk(lang, "Add to chat", "Add to chat")}
+                          </TooltipTrigger>
+                          <TooltipPopup side="bottom">
+                            {canAddSideChatToChat
+                              ? tk(
+                                  lang,
+                                  "Tambahkan side chat ini ke pesan berikutnya di thread utama.",
+                                  "Adds this side chat to the main thread's next message.",
+                                )
+                              : tk(
+                                  lang,
+                                  "Tersedia setelah pesan pertama.",
+                                  "Available after the first message.",
+                                )}
+                          </TooltipPopup>
+                        </Tooltip>
+                        <Tooltip>
+                          <TooltipTrigger
+                            delay={200}
+                            closeDelay={80}
+                            render={
+                              <Button
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label={tk(lang, "Hapus side chat", "Delete side chat")}
+                                disabled={
+                                  !canOperateEnv || activeSideChatShell === null || deletingSideChat
+                                }
+                                onClick={() => void handleDeleteSideChat()}
+                              />
+                            }
+                          >
+                            <Trash2Icon aria-hidden="true" className="size-3.5" />
+                          </TooltipTrigger>
+                          <TooltipPopup side="bottom">
+                            {tk(
+                              lang,
+                              "Hapus side chat permanen",
+                              "Permanently delete side chat",
+                            )}
+                          </TooltipPopup>
+                        </Tooltip>
+                      </>
+                    ) : null}
+                    <Tooltip>
+                      <TooltipTrigger
+                        delay={200}
+                        closeDelay={80}
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            aria-label={
+                              showSideChatSplitPane
+                                ? tk(lang, "Tutup panel side chat", "Close side chat pane")
+                                : tk(lang, "Tutup panel samping", "Close split pane")
+                            }
+                            onClick={() => {
+                              if (showFileSplitPane || showSideChatSplitPane) {
+                                setDismissedPanelRev(rightPanelRevision);
+                              }
+                              setShowDiffSplitPane(false);
+                              setShowFilesSplitPane(false);
+                              setShowTerminalSplitPane(false);
+                            }}
+                          />
+                        }
+                      >
+                        <XIcon aria-hidden="true" className="size-3.5" />
+                      </TooltipTrigger>
+                      <TooltipPopup side="bottom">
+                        {showSideChatSplitPane
+                          ? tk(
+                              lang,
+                              "Tutup panel (riwayat tetap tersimpan)",
+                              "Close pane (keeps history)",
+                            )
+                          : tk(lang, "Tutup panel", "Close pane")}
+                      </TooltipPopup>
+                    </Tooltip>
+                  </div>
                 </div>
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <Suspense
@@ -2200,6 +3134,19 @@ export function KanbanPreviewDrawer({
                         onPendingChange={ignore}
                         selectedFilePending={false}
                         workspaceMutationId={null}
+                      />
+                    ) : showSideChatSplitPane && activeSideChatSurface ? (
+                      <KanbanSideChatPane
+                        key={`${environmentId}:${activeSideChatSurface.threadId}`}
+                        lang={lang}
+                        environmentId={environmentId}
+                        sideThreadId={activeSideChatSurface.threadId}
+                        workspaceRoot={item.workspaceRoot}
+                        modelSelection={selectedModel}
+                        runtimeMode={runtimeMode}
+                        onFileOpen={(attachment) => {
+                          useRightPanelStore.getState().openAttachment(threadRef, attachment);
+                        }}
                       />
                     ) : showTerminalSplitPane ? (
                       activeTerminalSurface ? (

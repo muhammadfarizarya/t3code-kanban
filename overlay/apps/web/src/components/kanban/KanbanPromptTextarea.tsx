@@ -90,6 +90,7 @@ export interface KanbanPromptTextareaProps {
   readonly cwd: string | null;
   readonly modelSelection?: ModelSelection | null | undefined;
   readonly threebotSkills?: readonly ThreebotBotSkill[] | undefined;
+  readonly enableSideChatCommands?: boolean | undefined;
   readonly textareaRef?: RefObject<HTMLTextAreaElement | null> | undefined;
   readonly menuPlacement?: "top" | "bottom" | undefined;
   readonly placeholder?: string | undefined;
@@ -114,6 +115,7 @@ export function KanbanPromptTextarea({
   cwd,
   modelSelection = null,
   threebotSkills = [],
+  enableSideChatCommands = false,
   textareaRef: externalRef,
   menuPlacement = "bottom",
   placeholder,
@@ -196,6 +198,37 @@ export function KanbanPromptTextarea({
       }
     }
 
+    if (enableSideChatCommands) {
+      if (!cmdMap.has("btw")) {
+        cmdMap.set("btw", {
+          id: "builtin:btw",
+          kind: "command",
+          label: "/btw",
+          description: tk(
+            lang,
+            "Tanya sampingan di side chat tanpa mengganggu thread utama",
+            "Ask a quick side question without interrupting the main thread",
+          ),
+          insertText: "/btw",
+          source: "T3 Code",
+        });
+      }
+      if (!cmdMap.has("side")) {
+        cmdMap.set("side", {
+          id: "builtin:side",
+          kind: "command",
+          label: "/side",
+          description: tk(
+            lang,
+            "Buka side chat (alias /btw)",
+            "Open a side chat (alias of /btw)",
+          ),
+          insertText: "/side",
+          source: "T3 Code",
+        });
+      }
+    }
+
     // Add Threebot bot skills (always available even without provider scan)
     for (const s of threebotSkills) {
       const key = s.slug.toLowerCase();
@@ -219,7 +252,7 @@ export function KanbanPromptTextarea({
       skillItems: [...skillMap.values()].sort((a, b) => a.insertText.localeCompare(b.insertText)),
       commandItems: [...cmdMap.values()].sort((a, b) => a.label.localeCompare(b.label)),
     };
-  }, [providerEntries, targetProviderEntry, cwd, threebotSkills]);
+  }, [providerEntries, targetProviderEntry, cwd, threebotSkills, enableSideChatCommands, lang]);
 
   // Live file/folder search when `@` trigger is active
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queries projectEnvironment.searchEntries with debounce for @ file/folder autocomplete

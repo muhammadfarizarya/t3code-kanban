@@ -6,7 +6,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { type KanbanLang, tk, useKanbanLang } from "./kanbanI18n";
 
-export const KANBAN_CURRENT_RELEASE = "v0.1.18-kanban.1";
+export const KANBAN_CURRENT_RELEASE = "v0.1.18-kanban.2";
 const REPO = "muhammadfarizarya/t3code-kanban";
 const STORAGE_KEY = "t3.kanban.update-check.v1";
 const CHECK_INTERVAL_MS = 24 * 3_600_000;

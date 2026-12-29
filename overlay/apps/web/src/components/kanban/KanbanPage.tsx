@@ -213,6 +213,7 @@ export function KanbanPage() {
     useState<Record<string, KanbanTaskSchedule>>(loadThreadSchedules);
   const [threebotBots, setThreebotBots] = useState<readonly ThreebotBotProfile[]>([]);
   const [pipelineDragOverCol, setPipelineDragOverCol] = useState<PipelineColumnId | null>(null);
+  const [pipelineDoneTab, setPipelineDoneTab] = useState<PipelineDoneTab>("review");
   const [managingPipelineColumns, setManagingPipelineColumns] = useState(false);
   const [editingPromptStageId, setEditingPromptStageId] = useState<PipelineStageId | null>(null);
   const [syncPhase, setSyncPhase] = useState<BacklogSyncPhase>(() =>
@@ -1730,6 +1731,7 @@ export function KanbanPage() {
         [targetStage]: { ...stageCfg, modelSelection },
       },
       completedStages: [...completedSet],
+      reviewedAt: undefined,
       updatedAt: nowIsoString(),
     };
     setThreadPipelineEntry(item.key, nextPipeline);
@@ -2122,10 +2124,16 @@ export function KanbanPage() {
       autoAdvancedRef.current.set(item.key, guardKey);
 
       if (nextAction === "done") {
-        handleSettle(item);
+        if (pipeline.reviewedAt) {
+          setThreadPipelineEntry(item.key, {
+            ...pipeline,
+            reviewedAt: undefined,
+            updatedAt: nowIsoString(),
+          });
+        }
         toastManager.add({
           type: "success",
-          title: tk(lang, "Direct selesai → Done", "Direct finished → Done"),
+          title: tk(lang, "Direct selesai → Review", "Direct finished → Review"),
           description: item.thread.title,
         });
       } else {
@@ -2135,12 +2143,69 @@ export function KanbanPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [directWatcherFingerprint]);
 
-  const renderThreadCard = (item: EnrichedThread, pipelineStage?: PipelineStageId) => {
+  const handleMarkPipelineReviewed = (item: EnrichedThread) => {
+    const now = nowIsoString();
+    const existing =
+      threadPipelinesRef.current[item.key] ??
+      buildPipelineFromDefaults(pipelineDefaultsRef.current, item.thread.title, now);
+    const orderedCols = getOrderedStageColumns(pipelineDefaultsRef.current);
+    const fallbackStage =
+      orderedCols.filter((c) => c.visible).at(-1)?.id ?? existing.activeStage;
+    setThreadPipelineEntry(item.key, {
+      ...existing,
+      activeStage: threadPipelinesRef.current[item.key] ? existing.activeStage : fallbackStage,
+      reviewedAt: now,
+      updatedAt: now,
+    });
+    if (item.column === "archived") {
+      handleUnsettle(item);
+    }
+    toastManager.add({
+      type: "success",
+      title: tk(lang, "Dipindahkan ke Done", "Moved to Done"),
+      description: item.thread.title,
+    });
+  };
+
+  const handleReopenPipelineReview = (item: EnrichedThread) => {
+    const now = nowIsoString();
+    const existing = threadPipelinesRef.current[item.key];
+    if (existing) {
+      setThreadPipelineEntry(item.key, {
+        ...existing,
+        reviewedAt: undefined,
+        updatedAt: now,
+      });
+    }
+    if (item.column === "archived") {
+      handleUnsettle(item);
+    }
+  };
+
+  const renderThreadCard = (
+    item: EnrichedThread,
+    pipelineStage?: PipelineStageId,
+    options?: { readonly isReview?: boolean },
+  ) => {
     const pipeline = threadPipelines[item.key] ?? null;
     const effectiveStage: PipelineStageId | null = pipeline?.activeStage ?? pipelineStage ?? null;
     const orderedCols = getOrderedStageColumns(pipelineDefaults);
     let stageBadge: ThreadCardStageBadge | undefined;
-    if (effectiveStage && (pipeline || pipelineStage)) {
+    if (options?.isReview) {
+      const stageCfg = effectiveStage
+        ? (pipeline?.stages[effectiveStage] ?? pipelineDefaults.stages[effectiveStage])
+        : undefined;
+      const colMeta = effectiveStage ? findColumnMeta(pipelineDefaults, effectiveStage) : undefined;
+      stageBadge = {
+        stage: effectiveStage ?? "code",
+        label: tk(lang, "Review", "Review"),
+        color: colMeta?.color,
+        botName: stageCfg?.botName ?? null,
+        direct: pipeline?.direct === true,
+        nextLabel: tk(lang, "Selesai", "Done"),
+        onAdvance: () => handleMarkPipelineReviewed(item),
+      };
+    } else if (effectiveStage && (pipeline || pipelineStage)) {
       const stageCfg = pipeline?.stages[effectiveStage] ?? pipelineDefaults.stages[effectiveStage];
       const colMeta = findColumnMeta(pipelineDefaults, effectiveStage);
       const nextStage: PipelineStageId | "done" | null = pipelineStage
@@ -2164,7 +2229,7 @@ export function KanbanPage() {
                   : stageLabel(nextStage, lang, orderedCols),
               onAdvance: () => {
                 if (nextStage === "done") {
-                  handleSettle(item);
+                  handleMarkPipelineReviewed(item);
                 } else {
                   void handleAdvanceThreadStage(item, nextStage);
                 }
@@ -2246,6 +2311,7 @@ export function KanbanPage() {
   }
   const hiddenThreadCounts = new Map<string, number>();
   let hiddenPipelineThreadCount = 0;
+  const pipelineReviewItems: EnrichedThread[] = [];
   const pipelineDoneItems: EnrichedThread[] = [];
   for (const item of [...runningItems, ...confirmItems, ...viewedItems, ...archivedItems]) {
     const pipeline = threadPipelines[item.key] ?? null;
@@ -2256,6 +2322,32 @@ export function KanbanPage() {
     const rawStage: PipelineStageId =
       pipeline?.activeStage ?? (item.thread.interactionMode === "plan" ? "plan" : "code");
     const colMeta = orderedPipelineColumns.find((c) => c.id === rawStage);
+    const effectiveStages = pipeline?.stages ?? pipelineDefaults.stages;
+    const hasNextStage = colMeta
+      ? getNextStageFromColumns(colMeta.id, orderedPipelineColumns, effectiveStages) !== null
+      : false;
+    const isFinished =
+      !item.isWorking &&
+      !item.isError &&
+      !item.needsInput &&
+      (item.thread.latestRun?.completedAt != null ||
+        item.column === "confirm" ||
+        item.column === "viewed");
+    if (colMeta && !hasNextStage && isFinished) {
+      const reviewedMs = pipeline?.reviewedAt ? Date.parse(pipeline.reviewedAt) : Number.NaN;
+      const completedMs = item.thread.latestRun?.completedAt
+        ? Date.parse(item.thread.latestRun.completedAt)
+        : Number.NaN;
+      const reviewedCurrentRun =
+        Number.isFinite(reviewedMs) &&
+        (!Number.isFinite(completedMs) || completedMs <= reviewedMs);
+      if (reviewedCurrentRun) {
+        pipelineDoneItems.push(item);
+      } else {
+        pipelineReviewItems.push(item);
+      }
+      continue;
+    }
     if (!colMeta) {
       if (!pipelineStageItems[fallbackVisibleStageId]) {
         pipelineStageItems[fallbackVisibleStageId] = [];
@@ -2299,7 +2391,13 @@ export function KanbanPage() {
           void handleAdvanceThreadStage(item, targetCol);
         }
       } else if (targetCol === "done") {
-        handleSettle(item);
+        if (pipelineDoneTab === "review") {
+          handleReopenPipelineReview(item);
+        } else if (pipelineDoneTab === "done") {
+          handleMarkPipelineReviewed(item);
+        } else {
+          handleSettle(item);
+        }
       }
     }
   };
@@ -2592,7 +2690,10 @@ export function KanbanPage() {
               ) : undefined
             }
             stageItems={pipelineStageItems}
+            reviewItems={pipelineReviewItems}
             doneItems={pipelineDoneItems}
+            doneTab={pipelineDoneTab}
+            onChangeDoneTab={setPipelineDoneTab}
             dragOverCol={pipelineDragOverCol}
             onSetDragOverCol={setPipelineDragOverCol}
             onDropOnColumn={onDropPipelineColumn}

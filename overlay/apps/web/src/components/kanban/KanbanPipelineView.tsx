@@ -43,6 +43,7 @@ import {
 } from "./kanbanUiClasses";
 
 export type PipelineColumnId = string;
+export type PipelineDoneTab = "review" | "done" | "archived";
 
 export interface KanbanPipelineViewProps {
   readonly lang: KanbanLang;
@@ -346,13 +347,23 @@ export function KanbanPipelineView({
   onLaunchTodo,
   renderCard,
 }: KanbanPipelineViewProps) {
-  const [doneMode, setDoneMode] = useState<"done" | "archived">("done");
+  const [internalDoneMode, setInternalDoneMode] = useState<PipelineDoneTab>("review");
+  const doneMode = doneTab ?? internalDoneMode;
+  const setDoneMode = (next: PipelineDoneTab) => {
+    setInternalDoneMode(next);
+    onChangeDoneTab?.(next);
+  };
   const visibleStageColumns = getOrderedStageColumns(pipelineDefaults, { visibleOnly: true });
   const totalTrackCount =
     visibleStageColumns.length + (showTodoColumn ? 1 : 0) + (scheduledColumn ? 1 : 0) + 1;
   const doneOnlyItems = doneItems.filter((item) => item.column !== "archived");
   const archivedOnlyItems = doneItems.filter((item) => item.column === "archived");
-  const displayedDoneItems = doneMode === "done" ? doneOnlyItems : archivedOnlyItems;
+  const displayedDoneItems =
+    doneMode === "review"
+      ? reviewItems
+      : doneMode === "done"
+        ? doneOnlyItems
+        : archivedOnlyItems;
 
   return (
     <div
@@ -443,7 +454,7 @@ export function KanbanPipelineView({
         );
       })}
 
-      {/* Final Column: Done / Archived */}
+      {/* Final Column: Review / Done / Archived */}
       <section
         onDragOver={(e) => {
           e.preventDefault();
@@ -458,15 +469,21 @@ export function KanbanPipelineView({
       >
         <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
           <ToggleGroup
-            aria-label={tk(lang, "Mode kolom selesai", "Completed column mode")}
+            aria-label={tk(lang, "Mode kolom akhir pipeline", "Pipeline final column mode")}
             variant="segmented"
             size="segmented"
             value={[doneMode]}
             onValueChange={(values) => {
               const next = values[0];
-              if (next === "done" || next === "archived") setDoneMode(next);
+              if (next === "review" || next === "done" || next === "archived") {
+                setDoneMode(next);
+              }
             }}
           >
+            <Toggle value="review" className={KANBAN_TOGGLE_SM_CLASS}>
+              <span>{tk(lang, "Review", "Review")}</span>
+              <span className="tabular-nums opacity-70">{reviewItems.length}</span>
+            </Toggle>
             <Toggle value="done" className={KANBAN_TOGGLE_SM_CLASS}>
               <span>{tk(lang, "Selesai", "Done")}</span>
               <span className="tabular-nums opacity-70">{doneOnlyItems.length}</span>
@@ -478,12 +495,16 @@ export function KanbanPipelineView({
           </ToggleGroup>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
-          {displayedDoneItems.map((item) => renderCard(item))}
+          {displayedDoneItems.map((item) =>
+            renderCard(item, undefined, doneMode === "review" ? { isReview: true } : undefined),
+          )}
           {displayedDoneItems.length === 0 ? (
             <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground">
-              {doneMode === "done"
-                ? tk(lang, "Belum ada tugas selesai", "No finished tasks yet")
-                : tk(lang, "Tidak ada arsip 7 hari terakhir", "No archived threads in 7d")}
+              {doneMode === "review"
+                ? tk(lang, "Belum ada tugas perlu direview", "No tasks to review")
+                : doneMode === "done"
+                  ? tk(lang, "Belum ada tugas selesai", "No finished tasks yet")
+                  : tk(lang, "Tidak ada arsip 7 hari terakhir", "No archived threads in 7d")}
             </div>
           ) : null}
         </div>

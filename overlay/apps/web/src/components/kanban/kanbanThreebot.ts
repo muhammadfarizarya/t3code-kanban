@@ -161,6 +161,7 @@ export interface KanbanTaskPipeline {
   readonly completedStages: readonly PipelineStageId[];
   readonly direct?: boolean | undefined;
   readonly basePrompt?: string | undefined;
+  readonly reviewedAt?: string | undefined;
   readonly updatedAt?: string | undefined;
 }
 

@@ -102,7 +102,6 @@ import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { formatAssistantCitationForComposer } from "../../composer-logic";
 import { requestConfirmDialog } from "../../confirmDialog";
-import { useClientSettings } from "../../hooks/useSettings";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
@@ -756,7 +755,6 @@ export function KanbanPreviewDrawer({
   >(() => useComposerDraftStore.getState().getComposerDraft(threadRef)?.threadContexts ?? []);
   const m = useMessages();
   const canOperateEnv = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const deleteThreadCmd = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const [deletingSideChat, setDeletingSideChat] = useState(false);
   const [sideChatsListOpen, setSideChatsListOpen] = useState(false);
@@ -824,23 +822,21 @@ export function KanbanPreviewDrawer({
     targetTitle: string,
   ) => {
     if (!canOperateEnv || deletingSideChat) return;
-    if (confirmThreadDelete) {
-      const promptText = [
-        tk(lang, `Hapus side chat "${targetTitle}"?`, `Delete side chat "${targetTitle}"?`),
-        tk(
-          lang,
-          "Riwayat percakapan side chat ini akan dihapus permanen.",
-          "This permanently clears its conversation history.",
-        ),
-      ].join("\n");
-      const dialogResult = requestConfirmDialog(promptText, { variant: "destructive" });
-      const confirmed = dialogResult
-        ? await dialogResult
-        : typeof window !== "undefined"
-          ? window.confirm(promptText)
-          : false;
-      if (!confirmed) return;
-    }
+    const promptText = [
+      tk(lang, `Hapus side chat "${targetTitle}"?`, `Delete side chat "${targetTitle}"?`),
+      tk(
+        lang,
+        "Riwayat percakapan side chat ini akan dihapus permanen.",
+        "This permanently clears its conversation history.",
+      ),
+    ].join("\n");
+    const dialogResult = requestConfirmDialog(promptText, { variant: "destructive" });
+    const confirmed = dialogResult
+      ? await dialogResult
+      : typeof window !== "undefined"
+        ? window.confirm(promptText)
+        : false;
+    if (!confirmed) return;
     setDeletingSideChat(true);
     const result = await deleteThreadCmd({
       environmentId,

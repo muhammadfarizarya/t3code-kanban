@@ -8,19 +8,26 @@ import { Kbd } from "../ui/kbd";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { KanbanDateRangePicker } from "./KanbanDateRangePicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
+import { KanbanProjectPicker, type KanbanProjectPickerOption } from "./KanbanProjectPicker";
 import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
 import type { KanbanPriority, KanbanTodoItem } from "./kanbanStorage";
 import type { ThreebotBotSkill } from "./kanbanThreebot";
 import type { KanbanTodoEditPatch } from "./KanbanTodoColumn";
 import { KANBAN_FOCUS_RING_CLASS, KANBAN_TOGGLE_SM_CLASS } from "./kanbanUiClasses";
 
+export interface KanbanEditTodoProjectOption extends KanbanProjectPickerOption {
+  readonly environmentId: KanbanTodoItem["environmentId"];
+  readonly projectId: KanbanTodoItem["projectId"];
+}
+
 export interface KanbanEditTodoModalProps {
   readonly lang: KanbanLang;
   readonly todo: KanbanTodoItem;
+  readonly projectOptions?: readonly KanbanEditTodoProjectOption[];
   readonly projectWorkspaceRoots?: ReadonlyMap<string, string>;
   readonly threebotSkills?: readonly ThreebotBotSkill[];
   readonly onSave: (id: string, patch: KanbanTodoEditPatch) => void;
-  readonly onDelete?: (id: string) => void;
+  readonly onDelete?: (id: string) => boolean | void | Promise<boolean | void>;
   readonly onLaunch?: (todo: KanbanTodoItem) => void;
   readonly onSchedule?: (todo: KanbanTodoItem) => void;
   readonly onClose: () => void;
@@ -29,6 +36,7 @@ export interface KanbanEditTodoModalProps {
 export function KanbanEditTodoModal({
   lang,
   todo,
+  projectOptions = [],
   projectWorkspaceRoots,
   threebotSkills = [],
   onSave,
@@ -39,6 +47,7 @@ export function KanbanEditTodoModal({
 }: KanbanEditTodoModalProps) {
   const [title, setTitle] = useState(todo.title);
   const [prompt, setPrompt] = useState(todo.prompt === todo.title ? "" : todo.prompt);
+  const [projectKey, setProjectKey] = useState(`${todo.environmentId}:${todo.projectId}`);
   const [priority, setPriority] = useState<KanbanPriority>(todo.priority);
   const [useWorktree, setUseWorktree] = useState(todo.useWorktree === true);
   const [direct, setDirect] = useState(todo.pipeline?.direct === true);
@@ -47,12 +56,24 @@ export function KanbanEditTodoModal({
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
 
   const canSave = title.trim().length > 0;
-  const cwd = projectWorkspaceRoots?.get(`${todo.environmentId}:${todo.projectId}`) ?? null;
+  const selectedProject = projectOptions.find((opt) => opt.key === projectKey) ?? null;
+  const effectiveEnvId = selectedProject?.environmentId ?? todo.environmentId;
+  const effectiveProjectId = selectedProject?.projectId ?? todo.projectId;
+  const effectiveProjectTitle = selectedProject?.projectTitle ?? todo.projectTitle;
+  const cwd =
+    selectedProject?.workspaceRoot ??
+    projectWorkspaceRoots?.get(`${effectiveEnvId}:${effectiveProjectId}`) ??
+    null;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.key !== "Escape") return;
-      if (document.querySelector("[data-date-picker-content]")) return;
+      if (
+        document.querySelector("[data-date-picker-content]") ||
+        document.querySelector("[data-project-picker-content]")
+      ) {
+        return;
+      }
       event.preventDefault();
       onClose();
     };
@@ -69,6 +90,9 @@ export function KanbanEditTodoModal({
       prompt: cleanPrompt,
       priority,
       useWorktree,
+      environmentId: effectiveEnvId,
+      projectId: effectiveProjectId,
+      projectTitle: effectiveProjectTitle,
       direct,
       startDate,
       dueDate,
@@ -91,8 +115,21 @@ export function KanbanEditTodoModal({
         <div className="flex items-center justify-between gap-2 rounded-t-2xl border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground">
             <CalendarIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>{tk(lang, "Edit tugas", "Edit task")}</span>
-            <span className="truncate text-2xs opacity-80">{todo.projectTitle}</span>
+            <span className="shrink-0">{tk(lang, "Edit tugas", "Edit task")}</span>
+            {projectOptions.length > 0 ? (
+              <KanbanProjectPicker
+                lang={lang}
+                compact
+                placement="bottom"
+                ariaLabel={tk(lang, "Ubah proyek tugas", "Change task project")}
+                className="w-auto max-w-60"
+                options={projectOptions}
+                value={projectKey}
+                onChange={setProjectKey}
+              />
+            ) : (
+              <span className="truncate text-2xs opacity-80">{effectiveProjectTitle}</span>
+            )}
           </div>
           <Button
             size="icon-xs"
@@ -127,7 +164,7 @@ export function KanbanEditTodoModal({
             rows={4}
             value={prompt}
             onValueChange={setPrompt}
-            environmentId={todo.environmentId}
+            environmentId={effectiveEnvId}
             cwd={cwd}
             modelSelection={todo.modelSelection ?? null}
             threebotSkills={threebotSkills}
@@ -222,8 +259,9 @@ export function KanbanEditTodoModal({
                 size="xs"
                 variant="ghost-muted"
                 onClick={() => {
-                  onDelete(todo.id);
-                  onClose();
+                  void Promise.resolve(onDelete(todo.id)).then((deleted) => {
+                    if (deleted !== false) onClose();
+                  });
                 }}
               >
                 <Trash2Icon aria-hidden="true" className="size-3.5" />
@@ -239,6 +277,9 @@ export function KanbanEditTodoModal({
                     ...todo,
                     title: title.trim() || todo.title,
                     prompt: prompt.trim() || title.trim() || todo.prompt,
+                    environmentId: effectiveEnvId,
+                    projectId: effectiveProjectId,
+                    projectTitle: effectiveProjectTitle,
                     useWorktree,
                   });
                   onClose();
@@ -253,7 +294,18 @@ export function KanbanEditTodoModal({
                 size="xs"
                 variant="outline"
                 onClick={() => {
-                  onLaunch(todo);
+                  onLaunch({
+                    ...todo,
+                    title: title.trim() || todo.title,
+                    prompt: prompt.trim() || title.trim() || todo.prompt,
+                    environmentId: effectiveEnvId,
+                    projectId: effectiveProjectId,
+                    projectTitle: effectiveProjectTitle,
+                    priority,
+                    useWorktree,
+                    startDate,
+                    dueDate,
+                  });
                   onClose();
                 }}
               >

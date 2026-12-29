@@ -29,7 +29,11 @@ import {
   getOrderedStageColumns,
   stageDefaultInteractionMode,
 } from "./kanbanThreebot";
-import { KanbanTodoColumn, type KanbanTodoEditPatch } from "./KanbanTodoColumn";
+import {
+  KanbanTodoColumn,
+  type KanbanTodoEditPatch,
+  type KanbanTodoProjectOption,
+} from "./KanbanTodoColumn";
 import { type EnrichedThread, formatModelTag } from "./kanbanTypes";
 import {
   KANBAN_COLUMN_CLASS,
@@ -55,22 +59,30 @@ export interface KanbanPipelineViewProps {
   readonly totalTodoCount: number;
   readonly highPriorityCount: number;
   readonly visibleTodos: readonly KanbanTodoItem[];
+  readonly projectOptions?: readonly KanbanTodoProjectOption[];
   readonly projectWorkspaceRoots?: ReadonlyMap<string, string>;
   readonly threebotSkills?: readonly ThreebotBotSkill[];
   readonly showTodoColumn: boolean;
   readonly onCollapseTodo: () => void;
   readonly scheduledColumn?: ReactNode;
   readonly stageItems: Readonly<Record<PipelineStageId, readonly EnrichedThread[]>>;
+  readonly reviewItems: readonly EnrichedThread[];
   readonly doneItems: readonly EnrichedThread[];
+  readonly doneTab?: PipelineDoneTab;
+  readonly onChangeDoneTab?: (tab: PipelineDoneTab) => void;
   readonly dragOverCol: PipelineColumnId | null;
   readonly onSetDragOverCol: (col: PipelineColumnId | null) => void;
   readonly onDropOnColumn: (e: DragEvent, col: PipelineColumnId) => void;
   readonly onDragStartTodo: (e: DragEvent, todo: KanbanTodoItem) => void;
   readonly onOpenNewTask: () => void;
-  readonly onDeleteTodo: (id: string) => void;
+  readonly onDeleteTodo: (id: string) => boolean | void | Promise<boolean | void>;
   readonly onUpdateTodo: (id: string, patch: KanbanTodoEditPatch) => void;
   readonly onLaunchTodo: (todo: KanbanTodoItem) => void;
-  readonly renderCard: (item: EnrichedThread, pipelineStage?: PipelineStageId) => ReactNode;
+  readonly renderCard: (
+    item: EnrichedThread,
+    pipelineStage?: PipelineStageId,
+    options?: { readonly isReview?: boolean },
+  ) => ReactNode;
 }
 
 function StageColumnHeader({
@@ -313,13 +325,17 @@ export function KanbanPipelineView({
   totalTodoCount,
   highPriorityCount,
   visibleTodos,
+  projectOptions = [],
   projectWorkspaceRoots,
   threebotSkills = [],
   showTodoColumn,
   onCollapseTodo,
   scheduledColumn,
   stageItems,
+  reviewItems,
   doneItems,
+  doneTab,
+  onChangeDoneTab,
   dragOverCol,
   onSetDragOverCol,
   onDropOnColumn,
@@ -363,6 +379,7 @@ export function KanbanPipelineView({
           highPriorityCount={highPriorityCount}
           visibleTodos={visibleTodos}
           pipelineColumns={pipelineDefaults.columns}
+          projectOptions={projectOptions}
           projectWorkspaceRoots={projectWorkspaceRoots}
           threebotSkills={threebotSkills}
           onOpenNewTask={onOpenNewTask}

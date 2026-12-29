@@ -25,6 +25,7 @@ import {
   isOverdueDate,
 } from "./KanbanDateRangePicker";
 import { type KanbanLang, tk } from "./kanbanI18n";
+import { KanbanProjectPicker, type KanbanProjectPickerOption } from "./KanbanProjectPicker";
 import { KanbanPromptTextarea } from "./KanbanPromptTextarea";
 import type { KanbanPriority, KanbanTodoItem, TodoColumnFilter } from "./kanbanStorage";
 import {
@@ -47,9 +48,17 @@ export interface KanbanTodoEditPatch {
   readonly prompt: string;
   readonly priority: KanbanPriority;
   readonly useWorktree: boolean;
+  readonly environmentId?: KanbanTodoItem["environmentId"] | undefined;
+  readonly projectId?: KanbanTodoItem["projectId"] | undefined;
+  readonly projectTitle?: string | undefined;
   readonly direct?: boolean | undefined;
   readonly startDate?: string | undefined;
   readonly dueDate?: string | undefined;
+}
+
+export interface KanbanTodoProjectOption extends KanbanProjectPickerOption {
+  readonly environmentId: KanbanTodoItem["environmentId"];
+  readonly projectId: KanbanTodoItem["projectId"];
 }
 
 export interface KanbanTodoColumnProps {
@@ -64,12 +73,13 @@ export interface KanbanTodoColumnProps {
   readonly highPriorityCount: number;
   readonly visibleTodos: readonly KanbanTodoItem[];
   readonly pipelineColumns?: readonly PipelineColumnMeta[];
+  readonly projectOptions?: readonly KanbanTodoProjectOption[];
   readonly projectWorkspaceRoots?: ReadonlyMap<string, string>;
   readonly threebotSkills?: readonly ThreebotBotSkill[];
   readonly onOpenNewTask: () => void;
   readonly onCollapse: () => void;
   readonly onDragStartTodo: (e: DragEvent, todo: KanbanTodoItem) => void;
-  readonly onDeleteTodo: (id: string) => void;
+  readonly onDeleteTodo: (id: string) => boolean | void | Promise<boolean | void>;
   readonly onUpdateTodo: (id: string, patch: KanbanTodoEditPatch) => void;
   readonly onLaunchTodo: (todo: KanbanTodoItem) => void;
 }
@@ -86,6 +96,7 @@ export function KanbanTodoColumn({
   highPriorityCount,
   visibleTodos,
   pipelineColumns,
+  projectOptions = [],
   projectWorkspaceRoots,
   threebotSkills = [],
   onOpenNewTask: _onOpenNewTask,
@@ -98,6 +109,7 @@ export function KanbanTodoColumn({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftPrompt, setDraftPrompt] = useState("");
+  const [draftProjectKey, setDraftProjectKey] = useState("");
   const [draftPriority, setDraftPriority] = useState<KanbanPriority>("normal");
   const [draftWorktree, setDraftWorktree] = useState(false);
   const [draftDirect, setDraftDirect] = useState(false);
@@ -108,6 +120,7 @@ export function KanbanTodoColumn({
     setEditingId(todo.id);
     setDraftTitle(todo.title);
     setDraftPrompt(todo.prompt === todo.title ? "" : todo.prompt);
+    setDraftProjectKey(`${todo.environmentId}:${todo.projectId}`);
     setDraftPriority(todo.priority);
     setDraftWorktree(todo.useWorktree === true);
     setDraftDirect(todo.pipeline?.direct === true);
@@ -122,11 +135,15 @@ export function KanbanTodoColumn({
   const commitEdit = (todo: KanbanTodoItem) => {
     const cleanTitle = draftTitle.trim() || todo.title;
     const cleanPrompt = draftPrompt.trim() || cleanTitle;
+    const selectedProject = projectOptions.find((opt) => opt.key === draftProjectKey) ?? null;
     onUpdateTodo(todo.id, {
       title: cleanTitle,
       prompt: cleanPrompt,
       priority: draftPriority,
       useWorktree: draftWorktree,
+      environmentId: selectedProject?.environmentId ?? todo.environmentId,
+      projectId: selectedProject?.projectId ?? todo.projectId,
+      projectTitle: selectedProject?.projectTitle ?? todo.projectTitle,
       direct: draftDirect,
       startDate: draftStartDate,
       dueDate: draftDueDate,
@@ -192,11 +209,25 @@ export function KanbanTodoColumn({
           const isEditing = editingId === todo.id;
 
           if (isEditing) {
+            const selectedDraftProject =
+              projectOptions.find((opt) => opt.key === draftProjectKey) ?? null;
+            const draftEnvId = selectedDraftProject?.environmentId ?? todo.environmentId;
+            const draftCwd =
+              selectedDraftProject?.workspaceRoot ??
+              projectWorkspaceRoots?.get(draftProjectKey) ??
+              projectWorkspaceRoots?.get(`${todo.environmentId}:${todo.projectId}`) ??
+              null;
             return (
               <div
                 key={todo.id}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
+                    if (
+                      document.querySelector("[data-project-picker-content]") ||
+                      document.querySelector("[data-date-picker-content]")
+                    ) {
+                      return;
+                    }
                     e.stopPropagation();
                     cancelEdit();
                   }
@@ -218,13 +249,24 @@ export function KanbanTodoColumn({
                   }}
                   placeholder={tk(lang, "Judul tugas…", "Task title…")}
                 />
+                {projectOptions.length > 0 ? (
+                  <KanbanProjectPicker
+                    lang={lang}
+                    compact
+                    placement="bottom"
+                    ariaLabel={tk(lang, "Ubah proyek tugas", "Change task project")}
+                    options={projectOptions}
+                    value={draftProjectKey}
+                    onChange={setDraftProjectKey}
+                  />
+                ) : null}
                 <KanbanPromptTextarea
                   lang={lang}
                   rows={2}
                   value={draftPrompt}
                   onValueChange={setDraftPrompt}
-                  environmentId={todo.environmentId}
-                  cwd={projectWorkspaceRoots?.get(`${todo.environmentId}:${todo.projectId}`) ?? null}
+                  environmentId={draftEnvId}
+                  cwd={draftCwd}
                   modelSelection={todo.modelSelection ?? null}
                   threebotSkills={threebotSkills}
                   menuPlacement="bottom"
@@ -339,14 +381,17 @@ export function KanbanTodoColumn({
                 type="button"
                 aria-label={tk(lang, "Tandai selesai", "Mark done")}
                 onClick={() => {
-                  onDeleteTodo(todo.id);
-                  toastManager.add({
-                    type: "success",
-                    title: tk(
-                      lang,
-                      `Selesai: ${todo.title.slice(0, 24)}`,
-                      `Checked off: ${todo.title.slice(0, 24)}`,
-                    ),
+                  void Promise.resolve(onDeleteTodo(todo.id)).then((deleted) => {
+                    if (deleted !== false) {
+                      toastManager.add({
+                        type: "success",
+                        title: tk(
+                          lang,
+                          `Selesai: ${todo.title.slice(0, 24)}`,
+                          `Checked off: ${todo.title.slice(0, 24)}`,
+                        ),
+                      });
+                    }
                   });
                 }}
                 className={cn(

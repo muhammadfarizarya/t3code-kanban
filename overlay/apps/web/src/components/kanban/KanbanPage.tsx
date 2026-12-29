@@ -694,6 +694,16 @@ export function KanbanPage() {
   const activeProjectFilters = getActiveProjectFilters(prefs);
   const activeProjectFilterSet = new Set(activeProjectFilters);
 
+  const todoProjectOptions = activeProjects.map((p) => ({
+    key: p.key,
+    environmentId: p.project.environmentId,
+    projectId: p.project.id,
+    projectTitle: p.project.title,
+    workspaceRoot: p.project.workspaceRoot ?? null,
+    shortHost: shortenHost(p.hostLabel),
+    label: `${p.project.title} (${shortenHost(p.hostLabel)})`,
+  }));
+
   const defaultNewTaskProjectKey =
     (activeProjectFilters.find((k) => projectMap.has(k)) ?? "") ||
     activeProjects.find(
@@ -981,23 +991,21 @@ export function KanbanPage() {
   const handleDeleteThread = async (item: EnrichedThread) => {
     const ref = scopeThreadRef(item.thread.environmentId, item.thread.id);
     const title = item.thread.title || tk(lang, "thread ini", "this thread");
-    if (getClientSettings().confirmThreadDelete) {
-      const promptText = [
-        tk(lang, `Hapus thread "${title}"?`, `Delete thread "${title}"?`),
-        tk(
-          lang,
-          "Riwayat percakapan thread ini akan dihapus permanen.",
-          "This permanently clears its conversation history.",
-        ),
-      ].join("\n");
-      const dialogResult = requestConfirmDialog(promptText, { variant: "destructive" });
-      const confirmed = dialogResult
-        ? await dialogResult
-        : typeof window !== "undefined"
-          ? window.confirm(promptText)
-          : false;
-      if (!confirmed) return;
-    }
+    const promptText = [
+      tk(lang, `Hapus thread "${title}"?`, `Delete thread "${title}"?`),
+      tk(
+        lang,
+        "Riwayat percakapan thread ini akan dihapus permanen.",
+        "This permanently clears its conversation history.",
+      ),
+    ].join("\n");
+    const dialogResult = requestConfirmDialog(promptText, { variant: "destructive" });
+    const confirmed = dialogResult
+      ? await dialogResult
+      : typeof window !== "undefined"
+        ? window.confirm(promptText)
+        : false;
+    if (!confirmed) return;
     const result = await deleteThreadCommand({
       environmentId: item.thread.environmentId,
       input: { threadId: item.thread.id },
@@ -1368,6 +1376,9 @@ export function KanbanPage() {
         prompt: patch.prompt,
         priority: patch.priority,
         useWorktree: patch.useWorktree,
+        ...(patch.environmentId ? { environmentId: patch.environmentId } : {}),
+        ...(patch.projectId ? { projectId: patch.projectId } : {}),
+        ...(patch.projectTitle ? { projectTitle: patch.projectTitle } : {}),
         ...(patch.startDate ? { startDate: patch.startDate } : { startDate: undefined }),
         ...(patch.dueDate ? { dueDate: patch.dueDate } : { dueDate: undefined }),
         pipeline: nextPipeline,
@@ -1516,16 +1527,42 @@ export function KanbanPage() {
     }
   };
 
-  const handleDeleteTodo = (id: string) => {
+  const removeTodoById = (id: string) => {
     deleteQueuedTodoAttachments(id);
     const now = nowIsoString();
     const next = activeSyncAnchor
-      ? todos.map((t) => (t.id === id ? { ...t, updatedAt: now, deletedAt: now } : t))
-      : todos.filter((t) => t.id !== id);
+      ? todosRef.current.map((t) => (t.id === id ? { ...t, updatedAt: now, deletedAt: now } : t))
+      : todosRef.current.filter((t) => t.id !== id);
     todosRef.current = next;
     setTodos(next);
     saveKanbanTodos(next);
     scheduleBacklogSync();
+  };
+
+  const handleDeleteTodo = async (id: string): Promise<boolean> => {
+    const target = todosRef.current.find((t) => t.id === id);
+    const title = target?.title || tk(lang, "todo ini", "this todo");
+    const promptText = [
+      tk(lang, `Hapus todo "${title}"?`, `Delete todo "${title}"?`),
+      tk(
+        lang,
+        "Tugas ini akan dihapus dari daftar Todo.",
+        "This task will be removed from the Todo list.",
+      ),
+    ].join("\n");
+    const dialogResult = requestConfirmDialog(promptText, { variant: "destructive" });
+    const confirmed = dialogResult
+      ? await dialogResult
+      : typeof window !== "undefined"
+        ? window.confirm(promptText)
+        : false;
+    if (!confirmed) return false;
+    removeTodoById(id);
+    toastManager.add({
+      type: "success",
+      title: tk(lang, "Todo dihapus", "Todo deleted"),
+    });
+    return true;
   };
 
   const handleLaunchTodo = async (todo: KanbanTodoItem, targetStage?: PipelineStageId) => {
@@ -1905,7 +1942,7 @@ export function KanbanPage() {
       if (targetCol === "running") {
         void handleLaunchTodo(todo);
       } else if (targetCol === "viewed" && col4Mode === "archived") {
-        handleDeleteTodo(todo.id);
+        removeTodoById(todo.id);
         toastManager.add({
           type: "success",
           title: tk(
@@ -2148,8 +2185,44 @@ export function KanbanPage() {
         stageBadge={stageBadge}
         schedule={threadSchedules[item.key]}
         onDragStart={onDragStartThread}
-        onSelectPreview={selectThreadPreview}
-        onOpenFull={(target) => openThread(target.thread)}
+        onSelectPreview={(key) => {
+          if (options?.isReview && !threadPipelinesRef.current[key]) {
+            const now = nowIsoString();
+            const base = buildPipelineFromDefaults(
+              pipelineDefaultsRef.current,
+              item.thread.title,
+              now,
+            );
+            const lastStage =
+              orderedCols.filter((c) => c.visible).at(-1)?.id ?? base.activeStage;
+            setThreadPipelineEntry(key, {
+              ...base,
+              activeStage: lastStage,
+              reviewedAt: undefined,
+              updatedAt: now,
+            });
+          }
+          selectThreadPreview(key);
+        }}
+        onOpenFull={(target) => {
+          if (options?.isReview && !threadPipelinesRef.current[target.key]) {
+            const now = nowIsoString();
+            const base = buildPipelineFromDefaults(
+              pipelineDefaultsRef.current,
+              target.thread.title,
+              now,
+            );
+            const lastStage =
+              orderedCols.filter((c) => c.visible).at(-1)?.id ?? base.activeStage;
+            setThreadPipelineEntry(target.key, {
+              ...base,
+              activeStage: lastStage,
+              reviewedAt: undefined,
+              updatedAt: now,
+            });
+          }
+          openThread(target.thread);
+        }}
         onSettle={handleSettle}
         onUnsettle={handleUnsettle}
         onDelete={(target) => void handleDeleteThread(target)}
@@ -2212,7 +2285,7 @@ export function KanbanPage() {
       if (isStageCol) {
         void handleLaunchTodo(todo, targetCol);
       } else if (targetCol === "done") {
-        handleDeleteTodo(todo.id);
+        removeTodoById(todo.id);
       }
       return;
     }
@@ -2324,6 +2397,7 @@ export function KanbanPage() {
                 highPriorityCount={todoCounts.high}
                 visibleTodos={visibleManualTodos}
                 pipelineColumns={pipelineDefaults.columns}
+                projectOptions={todoProjectOptions}
                 projectWorkspaceRoots={projectWorkspaceRoots}
                 threebotSkills={allThreebotSkills}
                 onOpenNewTask={() => setAddingTodo(true)}
@@ -2497,6 +2571,7 @@ export function KanbanPage() {
             totalTodoCount={todoCounts.all}
             highPriorityCount={todoCounts.high}
             visibleTodos={visibleManualTodos}
+            projectOptions={todoProjectOptions}
             projectWorkspaceRoots={projectWorkspaceRoots}
             threebotSkills={allThreebotSkills}
             showTodoColumn={prefs.showTodoColumn}
@@ -2683,6 +2758,7 @@ export function KanbanPage() {
             <KanbanEditTodoModal
               lang={lang}
               todo={targetTodo}
+              projectOptions={todoProjectOptions}
               projectWorkspaceRoots={projectWorkspaceRoots}
               threebotSkills={allThreebotSkills}
               onSave={handleUpdateTodo}

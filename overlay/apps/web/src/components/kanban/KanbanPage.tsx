@@ -124,6 +124,7 @@ import {
   COLLECTION_COLORS,
   consumePendingKanbanPreview,
   createKanbanId,
+  getActiveProjectFilters,
   loadKanbanCollections,
   loadKanbanPrefs,
   loadKanbanTodos,
@@ -690,10 +691,11 @@ export function KanbanPage() {
     }
   }
 
+  const activeProjectFilters = getActiveProjectFilters(prefs);
+  const activeProjectFilterSet = new Set(activeProjectFilters);
+
   const defaultNewTaskProjectKey =
-    (prefs.projectFilter !== "ALL" && projectMap.has(prefs.projectFilter)
-      ? prefs.projectFilter
-      : "") ||
+    (activeProjectFilters.find((k) => projectMap.has(k)) ?? "") ||
     activeProjects.find(
       (p) => prefs.envFilter === "ALL" || p.project.environmentId === prefs.envFilter,
     )?.key ||
@@ -841,8 +843,8 @@ export function KanbanPage() {
     if (prefs.scope === "auto" && !item.isAuto) return false;
     if (prefs.envFilter !== "ALL" && item.thread.environmentId !== prefs.envFilter) return false;
     if (
-      prefs.projectFilter !== "ALL" &&
-      `${item.thread.environmentId}:${item.thread.projectId}` !== prefs.projectFilter
+      activeProjectFilterSet.size > 0 &&
+      !activeProjectFilterSet.has(`${item.thread.environmentId}:${item.thread.projectId}`)
     ) {
       return false;
     }
@@ -859,8 +861,8 @@ export function KanbanPage() {
   const filteredTodos = filterVisibleTodos(todos).filter((todo) => {
     if (prefs.envFilter !== "ALL" && todo.environmentId !== prefs.envFilter) return false;
     if (
-      prefs.projectFilter !== "ALL" &&
-      `${todo.environmentId}:${todo.projectId}` !== prefs.projectFilter
+      activeProjectFilterSet.size > 0 &&
+      !activeProjectFilterSet.has(`${todo.environmentId}:${todo.projectId}`)
     ) {
       return false;
     }

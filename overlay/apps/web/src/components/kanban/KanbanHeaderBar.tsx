@@ -27,12 +27,13 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { type KanbanLang, tk } from "./kanbanI18n";
-import type {
-  KanbanCollection,
-  KanbanLangPref,
-  KanbanPrefs,
-  KanbanScopeFilter,
-  KanbanViewMode,
+import {
+  getActiveProjectFilters,
+  type KanbanCollection,
+  type KanbanLangPref,
+  type KanbanPrefs,
+  type KanbanScopeFilter,
+  type KanbanViewMode,
 } from "./kanbanStorage";
 import { collectionStatusLabel, shortenHost } from "./kanbanTypes";
 import {
@@ -41,7 +42,10 @@ import {
   KANBAN_TOGGLE_SM_CLASS,
 } from "./kanbanUiClasses";
 import type { BacklogSyncAnchor, BacklogSyncPhase } from "./kanbanBacklogSync";
-import { KanbanProjectPicker, type KanbanProjectPickerOption } from "./KanbanProjectPicker";
+import {
+  KanbanProjectMultiPicker,
+  type KanbanProjectPickerOption,
+} from "./KanbanProjectPicker";
 import { KanbanScheduledTasksButton } from "./KanbanScheduledTasksButton";
 import type { ScopedScheduledTask } from "./kanbanCron";
 import { KanbanSyncButton } from "./KanbanSyncButton";
@@ -303,7 +307,9 @@ export function KanbanHeaderBar({
           <div className="inline-flex items-center gap-0.5">
             <button
               type="button"
-              onClick={() => updatePrefs({ envFilter: "ALL", projectFilter: "ALL" })}
+              onClick={() =>
+                updatePrefs({ envFilter: "ALL", projectFilter: "ALL", projectFilters: [] })
+              }
               className={cn(
                 "rounded-md px-2 py-1 text-2xs transition-colors",
                 KANBAN_FOCUS_RING_CLASS,
@@ -324,6 +330,7 @@ export function KanbanHeaderBar({
                     updatePrefs({
                       envFilter: prefs.envFilter === env.environmentId ? "ALL" : env.environmentId,
                       projectFilter: "ALL",
+                      projectFilters: [],
                     })
                   }
                   className={cn(
@@ -350,35 +357,32 @@ export function KanbanHeaderBar({
             })}
           </div>
 
-          <KanbanProjectPicker
+          <KanbanProjectMultiPicker
             lang={lang}
             compact
             placement="bottom"
             ariaLabel={tk(lang, "Filter proyek", "Filter by project")}
-            className="w-auto max-w-52"
-            value={prefs.projectFilter}
-            onChange={(nextKey) => updatePrefs({ projectFilter: nextKey })}
-            options={[
-              {
-                key: "ALL",
-                projectTitle: tk(lang, "Semua proyek", "All projects"),
-                shortHost: "",
-                label: tk(lang, "Semua proyek", "All projects"),
-              },
-              ...activeProjects
-                .filter(
-                  (p) => prefs.envFilter === "ALL" || p.project.environmentId === prefs.envFilter,
-                )
-                .map(
-                  (p): KanbanProjectPickerOption => ({
-                    key: p.key,
-                    projectTitle: p.project.title,
-                    shortHost: shortenHost(p.hostLabel),
-                    workspaceRoot: p.project.workspaceRoot,
-                    label: `${p.project.title} (${shortenHost(p.hostLabel)})`,
-                  }),
-                ),
-            ]}
+            className="w-auto max-w-64"
+            values={getActiveProjectFilters(prefs)}
+            onChange={(nextKeys) =>
+              updatePrefs({
+                projectFilters: nextKeys,
+                projectFilter: nextKeys.length === 1 ? nextKeys[0]! : "ALL",
+              })
+            }
+            options={activeProjects
+              .filter(
+                (p) => prefs.envFilter === "ALL" || p.project.environmentId === prefs.envFilter,
+              )
+              .map(
+                (p): KanbanProjectPickerOption => ({
+                  key: p.key,
+                  projectTitle: p.project.title,
+                  shortHost: shortenHost(p.hostLabel),
+                  workspaceRoot: p.project.workspaceRoot,
+                  label: `${p.project.title} (${shortenHost(p.hostLabel)})`,
+                }),
+              )}
           />
         </div>
 

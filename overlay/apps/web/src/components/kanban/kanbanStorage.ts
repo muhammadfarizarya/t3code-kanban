@@ -50,6 +50,7 @@ export interface KanbanPrefs {
   readonly scope: KanbanScopeFilter;
   readonly envFilter: string;
   readonly projectFilter: string;
+  readonly projectFilters?: readonly string[];
   readonly collectionFilter: string;
   readonly hideStale48h: boolean;
   readonly notifyOnReview: boolean;
@@ -80,6 +81,7 @@ export const DEFAULT_PREFS: KanbanPrefs = {
   scope: "human",
   envFilter: "ALL",
   projectFilter: "ALL",
+  projectFilters: [],
   collectionFilter: "ALL",
   hideStale48h: false,
   notifyOnReview: true,
@@ -149,6 +151,18 @@ export function saveKanbanCollections(items: readonly KanbanCollection[]): void 
   }
 }
 
+export function getActiveProjectFilters(
+  prefs: Pick<KanbanPrefs, "projectFilter" | "projectFilters">,
+): readonly string[] {
+  if (Array.isArray(prefs.projectFilters)) {
+    return prefs.projectFilters.filter((k) => typeof k === "string" && k.length > 0 && k !== "ALL");
+  }
+  if (prefs.projectFilter && prefs.projectFilter !== "ALL") {
+    return [prefs.projectFilter];
+  }
+  return [];
+}
+
 export function loadKanbanPrefs(): KanbanPrefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -157,7 +171,12 @@ export function loadKanbanPrefs(): KanbanPrefs {
     const todoCategory: TodoColumnFilter = parsed.todoCategory === "high" ? "high" : "all";
     const lang: KanbanLangPref =
       parsed.lang === "id" || parsed.lang === "en" ? parsed.lang : "auto";
-    return { ...DEFAULT_PREFS, ...parsed, todoCategory, lang };
+    const projectFilters = Array.isArray(parsed.projectFilters)
+      ? parsed.projectFilters.filter((k): k is string => typeof k === "string" && k.length > 0 && k !== "ALL")
+      : parsed.projectFilter && parsed.projectFilter !== "ALL"
+        ? [parsed.projectFilter]
+        : [];
+    return { ...DEFAULT_PREFS, ...parsed, todoCategory, lang, projectFilters };
   } catch {
     return DEFAULT_PREFS;
   }

@@ -203,55 +203,70 @@ export function KanbanHeaderBar({
 
           <KanbanUsageButton lang={lang} />
 
-          {onToggleTerminal ? (
-            <Tooltip>
-              <TooltipTrigger
-                delay={200}
-                closeDelay={80}
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant={terminalOpen ? "secondary" : "outline"}
-                    aria-pressed={terminalOpen}
-                    aria-label={tk(
-                      lang,
-                      "Global Terminal (Ctrl+`)",
-                      "Global Terminal (Ctrl+`)",
-                    )}
-                    onClick={onToggleTerminal}
-                    className="relative"
-                  />
-                }
-              >
-                <TerminalSquareIcon
-                  aria-hidden="true"
-                  className={cn(
-                    "size-3.5",
-                    terminalOpen ? "text-foreground" : "text-muted-foreground",
-                  )}
-                />
-                {terminalActiveCount > 0 ? (
-                  <span
+          {onToggleTerminal ? (() => {
+            const isMac =
+              typeof navigator !== "undefined" &&
+              /mac/i.test(
+                (
+                  navigator as Navigator & {
+                    readonly userAgentData?: { readonly platform?: string };
+                  }
+                ).userAgentData?.platform ??
+                  navigator.platform ??
+                  navigator.userAgent ??
+                  "",
+              );
+            const terminalShortcut = isMac ? "Cmd+`" : "Ctrl+`";
+            return (
+              <Tooltip>
+                <TooltipTrigger
+                  delay={200}
+                  closeDelay={80}
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant={terminalOpen ? "secondary" : "outline"}
+                      aria-pressed={terminalOpen}
+                      aria-label={tk(
+                        lang,
+                        `Global Terminal (${terminalShortcut})`,
+                        `Global Terminal (${terminalShortcut})`,
+                      )}
+                      onClick={onToggleTerminal}
+                      className="relative"
+                    />
+                  }
+                >
+                  <TerminalSquareIcon
                     aria-hidden="true"
-                    className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-2 ring-background"
-                  />
-                ) : null}
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">
-                {terminalActiveCount > 0
-                  ? tk(
-                      lang,
-                      `Global Terminal (${terminalActiveCount} aktif, Ctrl+\`)`,
-                      `Global Terminal (${terminalActiveCount} active, Ctrl+\`)`,
-                    )
-                  : tk(
-                      lang,
-                      "Global Terminal (Ctrl+`)",
-                      "Global Terminal (Ctrl+`)",
+                    className={cn(
+                      "size-3.5",
+                      terminalOpen ? "text-foreground" : "text-muted-foreground",
                     )}
-              </TooltipPopup>
-            </Tooltip>
-          ) : null}
+                  />
+                  {terminalActiveCount > 0 ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-2 ring-background"
+                    />
+                  ) : null}
+                </TooltipTrigger>
+                <TooltipPopup side="bottom">
+                  {terminalActiveCount > 0
+                    ? tk(
+                        lang,
+                        `Global Terminal (${terminalActiveCount} aktif, ${terminalShortcut})`,
+                        `Global Terminal (${terminalActiveCount} active, ${terminalShortcut})`,
+                      )
+                    : tk(
+                        lang,
+                        `Global Terminal (${terminalShortcut})`,
+                        `Global Terminal (${terminalShortcut})`,
+                      )}
+                </TooltipPopup>
+              </Tooltip>
+            );
+          })() : null}
 
           {onOpenScheduledTasks ? (
             <KanbanScheduledTasksButton

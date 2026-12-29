@@ -96,7 +96,7 @@ import {
   type PipelineDoneTab,
 } from "./KanbanPipelineView";
 import { KanbanGanttView } from "./KanbanGanttView";
-import { KanbanGlobalTerminalDock } from "./KanbanGlobalTerminalDock";
+import { KanbanGlobalTerminalDock, detectIsMac } from "./KanbanGlobalTerminalDock";
 import { KanbanPreviewDrawer } from "./KanbanPreviewDrawer";
 import { KanbanScheduledColumn } from "./KanbanScheduledColumn";
 import {
@@ -269,19 +269,22 @@ export function KanbanPage() {
     });
   }, []);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture-phase Ctrl+` toggles Global Terminal even when Ghostty/xterm has focus
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture-phase Cmd+` (macOS) / Ctrl+` (Windows/Linux) toggles Global Terminal even when Ghostty/xterm has focus
   useEffect(() => {
+    const isMac = detectIsMac();
     const onToggleTerminalKey = (event: KeyboardEvent) => {
-      if (
-        !event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        event.shiftKey ||
-        (event.code !== "Backquote" && event.key !== "`") ||
-        previewKey !== null
-      ) {
+      if (event.repeat || event.altKey || event.shiftKey || previewKey !== null) {
         return;
       }
+      const modMatch = isMac
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      const keyMatch =
+        event.code === "Backquote" ||
+        event.code === "IntlBackslash" ||
+        event.key === "`" ||
+        event.key === "~";
+      if (!modMatch || !keyMatch) return;
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();

@@ -32,6 +32,16 @@ import { KANBAN_SELECT_CLASS } from "./kanbanUiClasses";
 
 const ThreadTerminalDrawer = lazyPanel(() => import("../ThreadTerminalDrawer"));
 
+export function detectIsMac(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const uaData = (
+    navigator as Navigator & { readonly userAgentData?: { readonly platform?: string } }
+  ).userAgentData;
+  const platform = uaData?.platform ?? navigator.platform ?? "";
+  if (/mac/i.test(platform)) return true;
+  return /macintosh|mac os x/i.test(navigator.userAgent ?? "");
+}
+
 export const GLOBAL_TERMINAL_THREAD_ID = ThreadId.make("kanban-global-terminal");
 const DEFAULT_GLOBAL_TERMINAL_HEIGHT = 260;
 
@@ -79,7 +89,7 @@ function KanbanGlobalTerminalDockInner({
   onHide,
   environments,
   activeProjects,
-  defaultProjectKey,
+  defaultProjectKey: _defaultProjectKey,
   environmentId,
   onSelectEnvironmentId,
   onActiveCountChange,
@@ -138,6 +148,17 @@ function KanbanGlobalTerminalDockInner({
 
   const cwdOptions = useMemo<readonly CwdOption[]>(() => {
     const options: CwdOption[] = [];
+    const homeDir = serverConfig?.homeDirectory ?? serverConfig?.cwd ?? null;
+    if (homeDir) {
+      options.push({
+        key: "__home__",
+        projectTitle: tk(lang, "Home (~/)", "Home (~/)"),
+        shortHost: "",
+        workspaceRoot: homeDir,
+        label: tk(lang, "Home (~/)", "Home (~/)"),
+        cwd: homeDir,
+      });
+    }
     const envProjects = activeProjects.filter((p) => p.project.environmentId === environmentId);
     for (const p of envProjects) {
       if (!p.project.workspaceRoot) continue;
@@ -151,28 +172,17 @@ function KanbanGlobalTerminalDockInner({
         cwd: p.project.workspaceRoot,
       });
     }
-    const homeDir = serverConfig?.homeDirectory ?? serverConfig?.cwd ?? null;
-    if (homeDir) {
-      options.push({
-        key: "__home__",
-        projectTitle: tk(lang, "Home (~)", "Home (~)"),
-        shortHost: "",
-        workspaceRoot: homeDir,
-        label: tk(lang, "Home (~)", "Home (~)"),
-        cwd: homeDir,
-      });
-    }
     return options;
   }, [activeProjects, environmentId, lang, serverConfig?.cwd, serverConfig?.homeDirectory]);
 
-  const [selectedCwdKey, setSelectedCwdKey] = useState<string>(() => defaultProjectKey);
+  const [selectedCwdKey, setSelectedCwdKey] = useState<string>("__home__");
   const resolvedCwdOption =
     cwdOptions.find((o) => o.key === selectedCwdKey) ??
-    cwdOptions.find((o) => o.key === defaultProjectKey) ??
+    cwdOptions.find((o) => o.key === "__home__") ??
     cwdOptions[0] ??
     null;
   const effectiveCwd =
-    resolvedCwdOption?.cwd ?? serverConfig?.cwd ?? serverConfig?.homeDirectory ?? "";
+    resolvedCwdOption?.cwd ?? serverConfig?.homeDirectory ?? serverConfig?.cwd ?? "";
 
   const effectiveTerminalIds = canOperateTerminal
     ? terminalUiState.terminalIds
@@ -349,7 +359,9 @@ function KanbanGlobalTerminalDockInner({
               </span>
             ) : null}
             <span className="hidden text-2xs text-placeholder sm:inline">
-              {tk(lang, "Ctrl+` untuk sembunyikan", "Ctrl+` to hide")}
+              {detectIsMac()
+                ? tk(lang, "Cmd+` untuk sembunyikan", "Cmd+` to hide")
+                : tk(lang, "Ctrl+` untuk sembunyikan", "Ctrl+` to hide")}
             </span>
           </div>
 

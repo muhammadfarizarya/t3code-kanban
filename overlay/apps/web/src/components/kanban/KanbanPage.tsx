@@ -90,8 +90,13 @@ import type { ScopedScheduledTask } from "./kanbanCron";
 import { KanbanEditTodoModal } from "./KanbanEditTodoModal";
 import { KanbanNewTaskModal, type NewTaskDraftPayload } from "./KanbanNewTaskModal";
 import { KanbanPipelineColumnsModal } from "./KanbanPipelineColumnsModal";
-import { KanbanPipelineView, type PipelineColumnId } from "./KanbanPipelineView";
+import {
+  KanbanPipelineView,
+  type PipelineColumnId,
+  type PipelineDoneTab,
+} from "./KanbanPipelineView";
 import { KanbanGanttView } from "./KanbanGanttView";
+import { KanbanGlobalTerminalDock } from "./KanbanGlobalTerminalDock";
 import { KanbanPreviewDrawer } from "./KanbanPreviewDrawer";
 import { KanbanScheduledColumn } from "./KanbanScheduledColumn";
 import {
@@ -214,6 +219,8 @@ export function KanbanPage() {
   const [threebotBots, setThreebotBots] = useState<readonly ThreebotBotProfile[]>([]);
   const [pipelineDragOverCol, setPipelineDragOverCol] = useState<PipelineColumnId | null>(null);
   const [pipelineDoneTab, setPipelineDoneTab] = useState<PipelineDoneTab>("review");
+  const [globalTerminalOpen, setGlobalTerminalOpen] = useState(false);
+  const [globalTerminalActiveCount, setGlobalTerminalActiveCount] = useState(0);
   const [managingPipelineColumns, setManagingPipelineColumns] = useState(false);
   const [editingPromptStageId, setEditingPromptStageId] = useState<PipelineStageId | null>(null);
   const [syncPhase, setSyncPhase] = useState<BacklogSyncPhase>(() =>
@@ -261,6 +268,28 @@ export function KanbanPage() {
       setPreviewKey(threadKey);
     });
   }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture-phase Ctrl+` toggles Global Terminal even when Ghostty/xterm has focus
+  useEffect(() => {
+    const onToggleTerminalKey = (event: KeyboardEvent) => {
+      if (
+        !event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
+        (event.code !== "Backquote" && event.key !== "`") ||
+        previewKey !== null
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setGlobalTerminalOpen((v) => !v);
+    };
+    window.addEventListener("keydown", onToggleTerminalKey, { capture: true });
+    return () => window.removeEventListener("keydown", onToggleTerminalKey, { capture: true });
+  }, [previewKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers board-level N (new task) and / (focus search) keyboard shortcuts while no modal is open
   useEffect(() => {
@@ -2449,6 +2478,9 @@ export function KanbanPage() {
         onImportBacklog={(file) => void handleImportBacklog(file)}
         onOpenManagePipelineColumns={() => setManagingPipelineColumns(true)}
         hiddenPipelineThreadCount={hiddenPipelineThreadCount}
+        terminalOpen={globalTerminalOpen}
+        terminalActiveCount={globalTerminalActiveCount}
+        onToggleTerminal={() => setGlobalTerminalOpen((v) => !v)}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden bg-background">
@@ -2973,6 +3005,23 @@ export function KanbanPage() {
           );
         })() : null}
       </div>
+
+      <KanbanGlobalTerminalDock
+        lang={lang}
+        visible={globalTerminalOpen}
+        onHide={() => setGlobalTerminalOpen(false)}
+        environments={environments}
+        activeProjects={activeProjects}
+        defaultEnvironmentId={
+          projectMap.get(defaultNewTaskProjectKey)?.project.environmentId ??
+          (prefs.envFilter !== "ALL" ? (prefs.envFilter as EnvironmentId) : null) ??
+          activeProjects[0]?.project.environmentId ??
+          environments[0]?.environmentId ??
+          null
+        }
+        defaultProjectKey={defaultNewTaskProjectKey}
+        onActiveCountChange={setGlobalTerminalActiveCount}
+      />
     </SidebarInset>
   );
 }

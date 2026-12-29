@@ -14,6 +14,7 @@ import {
   SearchIcon,
   SlidersHorizontalIcon,
   TagIcon,
+  TerminalSquareIcon,
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
@@ -96,6 +97,9 @@ export interface KanbanHeaderBarProps {
   readonly onImportBacklog: (file: File) => void;
   readonly onOpenManagePipelineColumns?: () => void;
   readonly hiddenPipelineThreadCount?: number;
+  readonly terminalOpen?: boolean;
+  readonly terminalActiveCount?: number;
+  readonly onToggleTerminal?: () => void;
 }
 
 export function KanbanHeaderBar({
@@ -130,6 +134,9 @@ export function KanbanHeaderBar({
   onImportBacklog,
   onOpenManagePipelineColumns,
   hiddenPipelineThreadCount = 0,
+  terminalOpen = false,
+  terminalActiveCount = 0,
+  onToggleTerminal,
 }: KanbanHeaderBarProps) {
   const focusMode = prefs.focusMode === true;
 
@@ -195,6 +202,56 @@ export function KanbanHeaderBar({
           />
 
           <KanbanUsageButton lang={lang} />
+
+          {onToggleTerminal ? (
+            <Tooltip>
+              <TooltipTrigger
+                delay={200}
+                closeDelay={80}
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant={terminalOpen ? "secondary" : "outline"}
+                    aria-pressed={terminalOpen}
+                    aria-label={tk(
+                      lang,
+                      "Global Terminal (Ctrl+`)",
+                      "Global Terminal (Ctrl+`)",
+                    )}
+                    onClick={onToggleTerminal}
+                    className="relative"
+                  />
+                }
+              >
+                <TerminalSquareIcon
+                  aria-hidden="true"
+                  className={cn(
+                    "size-3.5",
+                    terminalOpen ? "text-foreground" : "text-muted-foreground",
+                  )}
+                />
+                {terminalActiveCount > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-success ring-2 ring-background"
+                  />
+                ) : null}
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">
+                {terminalActiveCount > 0
+                  ? tk(
+                      lang,
+                      `Global Terminal (${terminalActiveCount} aktif, Ctrl+\`)`,
+                      `Global Terminal (${terminalActiveCount} active, Ctrl+\`)`,
+                    )
+                  : tk(
+                      lang,
+                      "Global Terminal (Ctrl+`)",
+                      "Global Terminal (Ctrl+`)",
+                    )}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
 
           {onOpenScheduledTasks ? (
             <KanbanScheduledTasksButton

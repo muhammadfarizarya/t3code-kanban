@@ -233,6 +233,7 @@ interface KanbanPreviewDrawerProps {
   readonly onSettleAndNext?: () => void;
   readonly onMarkViewedAndNext?: () => void;
   readonly onUnsettle: () => void;
+  readonly onDelete?: (() => void) | undefined;
   readonly onTogglePin: () => void;
   readonly onRename: (nextTitle: string) => Promise<boolean>;
   readonly schedule?: KanbanTaskSchedule | undefined;
@@ -603,6 +604,7 @@ export function KanbanPreviewDrawer({
   onSettleAndNext,
   onMarkViewedAndNext,
   onUnsettle,
+  onDelete,
   onTogglePin,
   onRename,
   schedule,
@@ -2165,10 +2167,34 @@ export function KanbanPreviewDrawer({
                   </TooltipPopup>
                 </Tooltip>
               ) : (
-                <Button size="xs" variant="ghost" onClick={onUnsettle}>
-                  <RotateCcwIcon className="size-3.5" />
-                  {tk(lang, "Pulihkan", "Restore")}
-                </Button>
+                <>
+                  <Button size="xs" variant="ghost" onClick={onUnsettle}>
+                    <RotateCcwIcon className="size-3.5" />
+                    {tk(lang, "Pulihkan", "Restore")}
+                  </Button>
+                  {onDelete ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        delay={200}
+                        closeDelay={80}
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost"
+                            aria-label={tk(lang, "Hapus permanen", "Delete permanently")}
+                            onClick={onDelete}
+                            className="text-destructive hover:bg-destructive/12 hover:text-destructive"
+                          />
+                        }
+                      >
+                        <Trash2Icon aria-hidden="true" className="size-3.5" />
+                      </TooltipTrigger>
+                      <TooltipPopup side="bottom">
+                        {tk(lang, "Hapus permanen", "Delete permanently")}
+                      </TooltipPopup>
+                    </Tooltip>
+                  ) : null}
+                </>
               )}
               <Button
                 size="icon-xs"

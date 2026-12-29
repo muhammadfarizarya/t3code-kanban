@@ -11,6 +11,7 @@ import {
   PinIcon,
   RotateCcwIcon,
   TagIcon,
+  Trash2Icon,
   XIcon,
 } from "lucide-react";
 
@@ -150,6 +151,7 @@ export interface KanbanThreadCardProps {
   readonly onOpenFull: (item: EnrichedThread) => void;
   readonly onSettle: (item: EnrichedThread) => void;
   readonly onUnsettle: (item: EnrichedThread) => void;
+  readonly onDelete?: ((item: EnrichedThread) => void) | undefined;
   readonly onStartRename: (key: string) => void;
   readonly onCommitRename: (item: EnrichedThread, title: string) => void;
   readonly onCancelRename: () => void;
@@ -173,6 +175,7 @@ export function KanbanThreadCard({
   onOpenFull,
   onSettle,
   onUnsettle,
+  onDelete,
   onStartRename,
   onCommitRename,
   onCancelRename,
@@ -247,13 +250,24 @@ export function KanbanThreadCard({
             <CheckIcon className="size-3.5" />
           </CardIconAction>
         ) : (
-          <CardIconAction
-            label={tk(lang, "Pulihkan ke Perlu Ditinjau", "Restore to Needs Review")}
-            onClick={() => onUnsettle(item)}
-            className="text-foreground"
-          >
-            <RotateCcwIcon className="size-3.5" />
-          </CardIconAction>
+          <>
+            <CardIconAction
+              label={tk(lang, "Pulihkan ke Perlu Ditinjau", "Restore to Needs Review")}
+              onClick={() => onUnsettle(item)}
+              className="text-foreground"
+            >
+              <RotateCcwIcon className="size-3.5" />
+            </CardIconAction>
+            {onDelete ? (
+              <CardIconAction
+                label={tk(lang, "Hapus permanen", "Delete permanently")}
+                onClick={() => onDelete(item)}
+                className="text-destructive hover:bg-destructive/12 hover:text-destructive"
+              >
+                <Trash2Icon className="size-3.5" />
+              </CardIconAction>
+            ) : null}
+          </>
         )}
         <CardIconAction
           label={tk(lang, "Ubah nama thread", "Rename thread")}

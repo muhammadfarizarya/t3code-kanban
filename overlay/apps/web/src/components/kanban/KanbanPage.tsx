@@ -5,6 +5,11 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -18,15 +23,19 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
+import { useMessages } from "gt-react";
 import { CheckCheckIcon, CircleCheckIcon } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 
 import { isEditableFocused } from "~/lib/editableFocus";
 import { cn, newMessageId, newThreadId } from "~/lib/utils";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { getClientSettings } from "../../hooks/useSettings";
 import { useThreadActions } from "../../hooks/useThreadActions";
+import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import {
   deriveProviderInstanceEntries,
   isProviderInstancePickerReady,
@@ -173,6 +182,10 @@ export function KanbanPage() {
   const visitThreadCommand = useOrchestrationCommand(threadEnvironment.visit);
   const markThreadUnreadCommand = useOrchestrationCommand(threadEnvironment.markUnread);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata);
+  const deleteThreadCommand = useAtomCommand(threadEnvironment.delete, {
+    reportFailure: false,
+  });
+  const m = useMessages();
   const upsertScheduledTaskCommand = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     reportFailure: false,
   });
@@ -960,6 +973,84 @@ export function KanbanPage() {
       void threadActions.unsnoozeThread(scopeThreadRef(item.thread.environmentId, item.thread.id));
     } else {
       void threadActions.unsettleThread(scopeThreadRef(item.thread.environmentId, item.thread.id));
+    }
+  };
+
+  const handleDeleteThread = async (item: EnrichedThread) => {
+    const ref = scopeThreadRef(item.thread.environmentId, item.thread.id);
+    const title = item.thread.title || tk(lang, "thread ini", "this thread");
+    if (getClientSettings().confirmThreadDelete) {
+      const promptText = [
+        tk(lang, `Hapus thread "${title}"?`, `Delete thread "${title}"?`),
+        tk(
+          lang,
+          "Riwayat percakapan thread ini akan dihapus permanen.",
+          "This permanently clears its conversation history.",
+        ),
+      ].join("\n");
+      const dialogResult = requestConfirmDialog(promptText, { variant: "destructive" });
+      const confirmed = dialogResult
+        ? await dialogResult
+        : typeof window !== "undefined"
+          ? window.confirm(promptText)
+          : false;
+      if (!confirmed) return;
+    }
+    const result = await deleteThreadCommand({
+      environmentId: item.thread.environmentId,
+      input: { threadId: item.thread.id },
+    });
+    if (result._tag === "Success") {
+      releaseComposerDraftUploads(ref);
+      useComposerDraftStore.getState().clearDraftThread(ref);
+      setPreviewKey((cur) => (cur === item.key ? null : cur));
+      setSelectedKeys((cur) => {
+        if (!cur.has(item.key)) return cur;
+        const next = new Set(cur);
+        next.delete(item.key);
+        return next;
+      });
+      if (threadPipelinesRef.current[item.key]) {
+        const nextPipelines = { ...threadPipelinesRef.current };
+        delete nextPipelines[item.key];
+        threadPipelinesRef.current = nextPipelines;
+        setThreadPipelines(nextPipelines);
+        saveThreadPipelines(nextPipelines);
+      }
+      if (threadSchedulesRef.current[item.key]) {
+        const nextSchedules = { ...threadSchedulesRef.current };
+        delete nextSchedules[item.key];
+        threadSchedulesRef.current = nextSchedules;
+        setThreadSchedules(nextSchedules);
+        saveThreadSchedules(nextSchedules);
+      }
+      if (collectionsRef.current.some((c) => c.threadKeys.includes(item.key))) {
+        const nowIso = nowIsoString();
+        const nextCols = collectionsRef.current.map((c) =>
+          c.threadKeys.includes(item.key)
+            ? {
+                ...c,
+                threadKeys: c.threadKeys.filter((k) => k !== item.key),
+                updatedAt: nowIso,
+              }
+            : c,
+        );
+        collectionsRef.current = nextCols;
+        setCollections(nextCols);
+        saveKanbanCollections(nextCols);
+      }
+      scheduleBacklogSync();
+      toastManager.add({
+        type: "success",
+        title: tk(lang, "Thread dihapus permanen", "Thread deleted permanently"),
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: tk(lang, "Gagal menghapus thread", "Could not delete thread"),
+        description: thrownErrorMessage(error, m),
+      });
     }
   };
 
@@ -2059,6 +2150,7 @@ export function KanbanPage() {
         onOpenFull={(target) => openThread(target.thread)}
         onSettle={handleSettle}
         onUnsettle={handleUnsettle}
+        onDelete={(target) => void handleDeleteThread(target)}
         onStartRename={startCardRename}
         onCommitRename={commitCardRename}
         onCancelRename={cancelCardRename}
@@ -2574,6 +2666,7 @@ export function KanbanPage() {
             onSettleAndNext={() => handleSettleAndNext(previewItem)}
             onMarkViewedAndNext={() => handleMarkViewedAndNext(previewItem)}
             onUnsettle={() => handleUnsettle(previewItem)}
+            onDelete={() => void handleDeleteThread(previewItem)}
             onTogglePin={() => handleTogglePin(previewItem)}
             onRename={(nextTitle) => handleRenameThread(previewItem, nextTitle)}
             schedule={threadSchedules[previewItem.key]}

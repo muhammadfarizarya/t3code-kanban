@@ -55,6 +55,17 @@ T3CODE_WEB_SOURCEMAP=0 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 CI=true vp build --outD
 rm -rf "$OUT_DIR"
 mv "$WORK_DIR/apps/web/dist" "$OUT_DIR"
 
+PROD_ICON_DIR="$WORK_DIR/assets/prod"
+if [ -d "$PROD_ICON_DIR" ]; then
+  echo "Applying production black T3 Code brand icons..."
+  cp "$PROD_ICON_DIR/t3-black-web-apple-touch-180.png" "$OUT_DIR/apple-touch-icon.png"
+  cp "$PROD_ICON_DIR/t3-black-web-favicon-16x16.png" "$OUT_DIR/favicon-16x16.png"
+  cp "$PROD_ICON_DIR/t3-black-web-favicon-32x32.png" "$OUT_DIR/favicon-32x32.png"
+  cp "$PROD_ICON_DIR/t3-black-web-favicon.ico" "$OUT_DIR/favicon.ico"
+  cp "$PROD_ICON_DIR/t3-black-web-icon-192x192.png" "$OUT_DIR/icon-192x192.png"
+  cp "$PROD_ICON_DIR/t3-black-web-icon-512x512.png" "$OUT_DIR/icon-512x512.png"
+fi
+
 echo ""
 echo "Build complete:"
 ls -lh "$OUT_DIR/index.html"

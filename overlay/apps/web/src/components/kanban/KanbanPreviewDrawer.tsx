@@ -1050,12 +1050,6 @@ export function KanbanPreviewDrawer({
         } else {
           onClose();
         }
-      } else if (event.altKey && event.key === "ArrowLeft" && onPrev) {
-        event.preventDefault();
-        onPrev();
-      } else if (event.altKey && event.key === "ArrowRight" && onNext) {
-        event.preventDefault();
-        onNext();
       } else if (
         (event.metaKey || event.ctrlKey) &&
         event.shiftKey &&
@@ -2217,7 +2211,7 @@ export function KanbanPreviewDrawer({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={tk(lang, "Sebelumnya (Alt+←)", "Previous (Alt+←)")}
+                  aria-label={tk(lang, "Sebelumnya", "Previous")}
                   onClick={onPrev}
                 >
                   <ChevronLeftIcon className="size-4" />
@@ -2227,7 +2221,7 @@ export function KanbanPreviewDrawer({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={tk(lang, "Berikutnya (Alt+→)", "Next (Alt+→)")}
+                  aria-label={tk(lang, "Berikutnya", "Next")}
                   onClick={onNext}
                 >
                   <ChevronRightIcon className="size-4" />
